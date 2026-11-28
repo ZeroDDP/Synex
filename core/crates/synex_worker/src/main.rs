@@ -5,10 +5,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
+use synex_core::docker;
 use synex_core::errors::{Result as SynexResult, SynexError};
 use synex_core::sftp::Sftp;
 use synex_core::ssh::SshSession;
-use synex_core::docker;
 // use tokio::fs::OpenOptions;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, WriteHalf};
@@ -1022,7 +1022,17 @@ where
                     )
                     .await;
                     match result {
-                        Ok(()) => send_response(&writer, Response { id: req_id, status: "ok".to_string(), payload: ok_payload(String::new()) }).await,
+                        Ok(()) => {
+                            send_response(
+                                &writer,
+                                Response {
+                                    id: req_id,
+                                    status: "ok".to_string(),
+                                    payload: ok_payload(String::new()),
+                                },
+                            )
+                            .await
+                        }
                         Err(err) => send_error(&writer, &req_id, &err.to_string()).await,
                     }
                 });
@@ -1055,8 +1065,7 @@ where
                     let req_id = req.id.clone();
                     tokio::spawn(async move {
                         let result =
-                            docker::logs(&session_arc, docker::DEFAULT_SOCKET, &logs_request)
-                                .await;
+                            docker::logs(&session_arc, docker::DEFAULT_SOCKET, &logs_request).await;
                         send_docker_result(&writer, req_id, result).await;
                     });
                     continue;
