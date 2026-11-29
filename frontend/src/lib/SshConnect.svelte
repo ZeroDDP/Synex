@@ -31,6 +31,8 @@
   let pendingHostKey = null;
   let pendingAttempt = null;
   let working = false;
+  let removingSessionId = '';
+  let deletingConnectionId = '';
 
   $: visibleSessions = uniqueSshServers(activeSessions);
   $: visibleSavedConnections = uniqueSshServers(savedConnections);
@@ -114,6 +116,38 @@
       savedConnections = connections;
     } catch (error) {
       connectionsError = errorMessage(error);
+    }
+  }
+
+  async function closeSession(session) {
+    if (removingSessionId) return;
+    removingSessionId = session.session_id;
+    sessionsError = '';
+    try {
+      await backendRequest(`/api/ssh/sessions/${encodeURIComponent(session.session_id)}`, {
+        method: 'DELETE'
+      });
+      activeSessions = activeSessions.filter((item) => item.session_id !== session.session_id);
+    } catch (error) {
+      sessionsError = `Could not close SSH session: ${errorMessage(error)}`;
+    } finally {
+      removingSessionId = '';
+    }
+  }
+
+  async function deleteSavedConnection(connection) {
+    if (deletingConnectionId) return;
+    deletingConnectionId = connection.id;
+    connectionsError = '';
+    try {
+      await backendRequest(`/api/connections/${encodeURIComponent(connection.id)}`, {
+        method: 'DELETE'
+      });
+      savedConnections = savedConnections.filter((item) => item.id !== connection.id);
+    } catch (error) {
+      connectionsError = `Could not delete saved server: ${errorMessage(error)}`;
+    } finally {
+      deletingConnectionId = '';
     }
   }
 
@@ -518,7 +552,7 @@
 
     <ul class="saved__list">
       {#each filtered as session (session.session_id)}
-        <li>
+        <li class="srv-row">
           <button
             type="button"
             class="srv"
@@ -529,6 +563,18 @@
               <span class="srv__name">{session.username}@{session.host}</span>
               <span class="srv__sub">Port {session.port}</span>
             </span>
+          </button>
+          <button
+            type="button"
+            class="srv__remove"
+            aria-label="Close SSH session for {session.username}@{session.host}"
+            title="Close SSH session"
+            disabled={working || removingSessionId === session.session_id}
+            on:click={() => closeSession(session)}
+          >
+            <svg viewBox="0 0 22 21" aria-hidden="true" focusable="false">
+              <path d="m1.5 1.5 18.429 17.571m-17.345 0L19.929 1.5" />
+            </svg>
           </button>
         </li>
       {/each}
@@ -547,7 +593,7 @@
     {:else}
       <ul class="saved__list">
         {#each visibleSavedConnections as connection (connection.id)}
-          <li>
+          <li class="srv-row">
             <button
               type="button"
               class="srv"
@@ -559,6 +605,18 @@
                 <span class="srv__name">{connection.name}</span>
                 <span class="srv__sub">{connection.username}@{connection.host}:{connection.port}</span>
               </span>
+            </button>
+            <button
+              type="button"
+              class="srv__remove"
+              aria-label="Delete saved server {connection.name}"
+              title="Delete saved server"
+              disabled={working || deletingConnectionId === connection.id}
+              on:click={() => deleteSavedConnection(connection)}
+            >
+              <svg viewBox="0 0 22 21" aria-hidden="true" focusable="false">
+                <path d="m1.5 1.5 18.429 17.571m-17.345 0L19.929 1.5" />
+              </svg>
             </button>
           </li>
         {/each}
@@ -832,6 +890,10 @@
     gap: var(--synex-space-4);
   }
 
+  .srv-row {
+    position: relative;
+  }
+
   .sessions-error,
   .sessions-empty {
     margin: var(--synex-space-3) 0;
@@ -856,8 +918,57 @@
     text-align: left;
     color: var(--synex-text-primary);
     font-family: var(--font-host);
+    padding-right: 52px;
   }
   .srv:hover { background: var(--synex-bg-hover); }
+
+  .srv__remove {
+    position: absolute;
+    top: 50%;
+    right: var(--synex-space-2);
+    display: flex;
+    width: 32px;
+    height: 32px;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--synex-text-muted);
+    transform: translateY(-50%);
+    cursor: pointer;
+  }
+
+  .srv__remove:hover,
+  .srv__remove:focus-visible {
+    background: var(--synex-bg-hover);
+    color: #aa2e2e;
+  }
+
+  .srv__remove:focus-visible {
+    outline: 2px solid var(--synex-accent);
+    outline-offset: 1px;
+  }
+
+  .srv__remove:disabled {
+    cursor: wait;
+    opacity: 0.6;
+  }
+
+  .srv__remove svg {
+    width: 16px;
+    height: 16px;
+    overflow: visible;
+  }
+
+  .srv__remove path {
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-width: 3;
+  }
+
   .dot {
     flex: 0 0 auto;
     width: 8px; height: 8px;
