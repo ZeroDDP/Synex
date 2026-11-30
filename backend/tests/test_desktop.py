@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -74,6 +77,41 @@ def test_version_flag(capsys, monkeypatch):
     )
     assert desktop.main(["--version"]) == 0
     assert capsys.readouterr().out.strip() == "Synex 0.1.0"
+
+
+def test_native_key_picker_is_bound_to_the_local_window(monkeypatch, tmp_path: Path):
+    url = "http://127.0.0.1:8000"
+    key = str(tmp_path / "SSH keys" / "id_ed25519")
+    window = Mock()
+    window.get_current_url.return_value = url + "/"
+    window.create_file_dialog.side_effect = [(key,), None, ("relative",), (key,)]
+    webview = SimpleNamespace(OPEN_DIALOG=10, create_window=Mock(return_value=window), start=Mock())
+    monkeypatch.setitem(sys.modules, "webview", webview)
+
+    assert desktop.open_window(url, "Synex", prefer_browser=False) is True
+    api = webview.create_window.call_args.kwargs["js_api"]
+    assert api.choose_ssh_key() == key
+    window.create_file_dialog.assert_called_once_with(webview.OPEN_DIALOG, allow_multiple=False)
+    assert api.choose_ssh_key() is None  # cancelled
+    assert api.choose_ssh_key() is None  # relative path
+    window.get_current_url.side_effect = [url, "https://example.org"]
+    assert api.choose_ssh_key() is None  # navigated while the dialog was open
+    window.get_current_url.side_effect = None
+    window.get_current_url.return_value = "http://127.0.0.1:5173/"
+    assert api.choose_ssh_key() is None
+    assert window.create_file_dialog.call_count == 4
+
+
+def test_browser_mode_skips_the_native_window(monkeypatch):
+    webview = SimpleNamespace(create_window=Mock())
+    monkeypatch.setitem(sys.modules, "webview", webview)
+    browser = Mock()
+    monkeypatch.setattr(desktop.webbrowser, "open", browser)
+    url = "http://127.0.0.1:8000"
+
+    assert desktop.open_window(url, "Synex", prefer_browser=True) is False
+    browser.assert_called_once_with(url)
+    webview.create_window.assert_not_called()
 
 
 async def test_backend_serves_the_built_ui(monkeypatch, tmp_path: Path):

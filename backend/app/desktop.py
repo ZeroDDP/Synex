@@ -33,6 +33,11 @@ import urllib.request
 import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from webview import Window
 
 APP_NAME = "Synex"
 DEFAULT_PORT = 8000
@@ -40,6 +45,7 @@ WINDOW_SIZE = (1360, 860)
 MIN_SIZE = (1024, 640)
 START_TIMEOUT = 30.0
 ENV_FILE = "synex.env"
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 ENV_TEMPLATE = """\
 # Настройки Synex. Каждая описана в backend/.env.example в репозитории
 # (https://github.com/ZeroDDP/Synex). Переменные окружения важнее этого файла.
@@ -193,6 +199,42 @@ class Backend:
         self.thread.join(timeout)
 
 
+class DesktopApi:
+    """The native file picker for Synex's local UI."""
+
+    def __init__(self, url: str, open_dialog: int) -> None:
+        self._origin = self._http_origin(url)
+        self._open_dialog = open_dialog
+        self._window: Window | None = None
+        self._dialog_lock = threading.Lock()
+
+    @staticmethod
+    def _http_origin(url: str) -> tuple[str, str, int] | None:
+        try:
+            parts = urlsplit(url)
+            if parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS:
+                return parts.scheme, parts.hostname, parts.port or 80
+        except ValueError:
+            pass
+        return None
+
+    def choose_ssh_key(self) -> str | None:
+        """Return the selected absolute path, or None when no file was chosen."""
+        window = self._window
+        if window is None or self._origin is None or not self._dialog_lock.acquire(False):
+            return None
+        try:
+            if self._http_origin(window.get_current_url() or "") != self._origin:
+                return None
+            selected = window.create_file_dialog(self._open_dialog, allow_multiple=False)
+            if not selected or self._http_origin(window.get_current_url() or "") != self._origin:
+                return None
+            path = selected[0]
+            return path if Path(path).is_absolute() else None
+        finally:
+            self._dialog_lock.release()
+
+
 def open_window(url: str, title: str, *, prefer_browser: bool) -> bool:
     """Окно приложения (pywebview). False: окна нет (не установлен pywebview или нет
     графической среды), UI открыт в браузере. Возвращается, когда окно закрыли."""
@@ -203,9 +245,19 @@ def open_window(url: str, title: str, *, prefer_browser: bool) -> bool:
             webview = None
         if webview is not None:
             try:
-                webview.create_window(
-                    title, url, width=WINDOW_SIZE[0], height=WINDOW_SIZE[1], min_size=MIN_SIZE
+                bridge = (
+                    DesktopApi(url, webview.OPEN_DIALOG) if DesktopApi._http_origin(url) else None
                 )
+                window = webview.create_window(
+                    title,
+                    url,
+                    width=WINDOW_SIZE[0],
+                    height=WINDOW_SIZE[1],
+                    min_size=MIN_SIZE,
+                    js_api=bridge,
+                )
+                if bridge is not None:
+                    bridge._window = window
                 webview.start()
                 return True
             except Exception as e:  # нет WebView2, GTK, дисплея: браузер
