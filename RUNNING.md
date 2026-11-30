@@ -22,8 +22,16 @@ and older Linux you have to build it (see
 Choose the OS and CPU architecture on [GitHub Releases](https://github.com/ZeroDDP/Synex/releases). Verify the archive against `SHA256SUMS.txt` from that release. The bundled MIT license requires no activation.
 
 - **Windows 10/11 x64.** Extract the entire ZIP and run `Synex.exe`, or use the setup executable if available. The app window uses WebView2. Use `& .\Synex.exe --browser` for browser mode. SmartScreen may warn about builds without Authenticode.
-- **Linux x86_64.** On Ubuntu 22.04, Debian 12 and compatible newer systems, extract `linux-x64.tar.gz`, enter the extracted directory and run `./Synex`. Synex opens in your browser. Run `sh install.sh` to add an application-menu entry. For ARM or a different libc, run from source with a worker built for that system.
+- **Linux x86_64.** On Ubuntu 22.04, Debian 12 and compatible systems, extract `linux-x64.tar.gz`. Install GTK and WebKitGTK from your distribution and run `./Synex` from the extracted directory to open the desktop window. Run `sh install.sh` to add an application menu entry. For ARM or a different libc, build the worker on that system and run from source.
 - **macOS.** Use `macos-arm64.zip` on Apple Silicon and `macos-x64.zip` on Intel. CI builds and checks both on macOS 15. Extract the ZIP. To update, quit Synex and move the old application out of Applications first. App data is stored separately.
+
+On Debian and Ubuntu, install the runtime libraries once:
+
+```bash
+sudo apt install libgirepository-1.0-1 gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+```
+
+Run `./Synex` without flags from a graphical session. To use your browser, pass `./Synex --browser`. If the display or WebKitGTK is unavailable, open `http://127.0.0.1:8000` while Synex is running.
 
 For an official macOS build with a verified checksum, run the following as your regular user:
 

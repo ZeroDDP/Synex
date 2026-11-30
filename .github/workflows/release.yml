@@ -103,9 +103,25 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./packaging/windows/build.ps1 --clean --browser-smoke
+      - name: Install Linux desktop build and test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgirepository1.0-dev libcairo2-dev pkg-config \
+            gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
+            xvfb xauth xdotool openbox dbus-x11
       - name: Build (Linux)
         if: runner.os == 'Linux'
         run: bash packaging/linux/build.sh --from-core --clean --browser-smoke
+      - name: Test the packaged Linux desktop window
+        if: runner.os == 'Linux'
+        run: |
+          version="$(cat VERSION)"
+          name="Synex-$version-linux-x64"
+          extracted="$(mktemp -d "$RUNNER_TEMP/synex-gui.XXXXXX")"
+          tar -xzf "packaging/dist/$name.tar.gz" -C "$extracted"
+          xvfb-run -a dbus-run-session -- bash packaging/linux/gui-smoke.sh "$extracted/$name/Synex"
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: bash packaging/macos/build.sh --clean --browser-smoke --defer-archive

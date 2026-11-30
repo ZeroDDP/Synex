@@ -248,7 +248,7 @@ pull request в `main` с зелёными проверками. Подробн�
 | Backend | SSH, SFTP, Git и Docker через действующий API; нативный выбор пути ключа в pywebview; IPC и REST/WS внешних плагинов с тестовым хостом | Сквозная приёмка desktop и обновления с пользовательскими данными; проверка с настоящим хостом; адаптеры PTY и потокового SSH после их появления в Core |
 | Core | Воркеры Windows, Linux и macOS; Docker Engine через SSH, SFTP, отмена и Docker follow | IPC для PTY и потока SSH, `synex_plugin_host`, переиспользование SFTP-канала и быстрые метаданные ссылок, сохранение UTF-8 на границах чанков Docker |
 | Frontend | Terminal и Files; экран Docker со списком, действиями, статистикой и последними логами; восстановление SSH, закрытие сессий и удаление профилей | Подключить Browse к `choose_ssh_key`, добавить живые Docker-логи и экран Git, экран установки внешних плагинов, PTY-интерфейс после Core |
-| Релизы | Сборки Windows x64, Linux x64, macOS Intel и ARM64; проверка запуска и замеры в CI | Проверить нативный выбор ключа на Windows и Mac. Подключить нативное окно Linux, Apple Developer ID и нотаризацию. |
+| Релизы | Сборки Windows x64, Linux x64, macOS Intel и ARM64; проверка запуска и замеры в CI; окно GTK/WebKitGTK на Linux | Проверить нативный выбор ключа на Windows и Mac. Подключить Apple Developer ID и нотаризацию. |
 
 ## Команда
 

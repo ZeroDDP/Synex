@@ -28,6 +28,14 @@ also runs on Ubuntu 22.04 and Debian 12.
 PyInstaller (and pywebview for the window on Windows and macOS) is installed only for the
 build (`uv run --with`), it is not in `uv.lock`.
 
+For a Linux GUI build on Debian or Ubuntu, install the PyGObject build dependencies:
+
+```bash
+sudo apt install gcc pkg-config libcairo2-dev libgirepository1.0-dev gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+```
+
+The archive includes Python and PyGObject. The app and the WebKit subprocesses use the distribution's GTK and WebKitGTK. To run the archive, install the runtime packages listed in [RUNNING.md](../RUNNING.md#run-a-downloaded-build). CI checks that the app opens a window in Xvfb, the UI connects to `/ws`, and the app exits when the window closes.
+
 ## How to build
 
 From the repository root; the result is in `packaging/dist`.
@@ -77,8 +85,8 @@ Options of `build.py` go after the builder's own ones: `--clean` (fresh `npm ci`
 - if Synex is already running, opens it again instead of starting a second copy;
 - starts the backend on `127.0.0.1:8000`; the backend starts the bundled worker and serves
   the UI (`UI_DIR`);
-- opens a window (WebView2 on Windows 10/11, WebKit on macOS) or the browser (Linux, or
-  `--browser`); closing the window stops the backend and the worker;
+- opens a window (WebView2 on Windows 10/11, WebKit on macOS, GTK/WebKitGTK on Linux).
+  `--browser` opens the browser. Closing the native window stops the backend and worker;
 - the Windows and macOS builds have no console: the log is `logs/synex.log` in the data
   folder (the previous start: `synex.log.1`).
 

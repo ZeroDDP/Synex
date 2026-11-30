@@ -9,6 +9,7 @@ for Windows, Linux and macOS.
 
 ## [0.6.0] - 2026-11-30
 
+- The Linux build opens a GTK/WebKitGTK desktop window. Pass `--browser` to use the browser.
 - The SSH form can close active sessions and delete saved connections.
 - The desktop bridge provides a native SSH private key picker. It returns an absolute local path or cancellation. The Browse button still needs to call the bridge.
 - Fixed desktop port override precedence and IPv6 loopback startup. A generic `{"status":"ok"}` response no longer identifies an existing Synex instance.

@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).resolve().parent  # noqa: F821 (SPECPATH задаёт PyInstaller)
 BACKEND = ROOT / "backend"
@@ -15,6 +15,8 @@ STAGE = Path(os.environ["SYNEX_STAGE"]).resolve()
 VERSION = (STAGE / "VERSION").read_text(encoding="utf-8").strip()
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
+WINDOW = os.environ["SYNEX_BUILD_WINDOW"] == "1"
+LINUX_GTK = sys.platform.startswith("linux") and WINDOW
 WORKER = STAGE / "worker" / ("synex_worker.exe" if WINDOWS else "synex_worker")
 
 hidden = [
@@ -32,8 +34,19 @@ datas = [
 if MACOS:
     datas.append((str(ROOT / "LICENSE"), "."))
 
-# pywebview (окно приложения на Windows и macOS) PyInstaller находит сам по импорту в
-# app/desktop.py, если он установлен в среде сборки; без него UI откроется в браузере.
+excludes = ["tkinter", "pytest", "_pytest", "ruff", "IPython", "matplotlib", "numpy"]
+if not WINDOW:
+    excludes.append("webview")
+if LINUX_GTK:
+    hidden += ["webview.platforms.gtk", *collect_submodules("gi.overrides")]
+    for package in ("pywebview", "PyGObject", "pycairo"):
+        datas += copy_metadata(package)
+    # PyGObject loads these namespaces from the installed typelibs at runtime.
+    # Keep GTK/WebKit and their subprocesses on the distribution's GLib stack.
+    excludes += [
+        f"gi.repository.{name}"
+        for name in ("Gtk", "Gdk", "Gio", "GLib", "GObject", "WebKit2", "Soup")
+    ]
 
 a = Analysis(  # noqa: F821
     [str(BACKEND / "app" / "desktop.py")],
@@ -41,9 +54,11 @@ a = Analysis(  # noqa: F821
     binaries=[(str(WORKER), "worker")],
     datas=datas,
     hiddenimports=hidden,
-    excludes=["tkinter", "pytest", "_pytest", "ruff", "IPython", "matplotlib", "numpy"],
+    excludes=excludes,
     noarchive=False,
 )
+if LINUX_GTK:
+    a.exclude_system_libraries()
 pyz = PYZ(a.pure)  # noqa: F821
 
 exe = EXE(  # noqa: F821

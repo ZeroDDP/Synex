@@ -44,6 +44,8 @@ WORK = PACKAGING / "work"
 DIST = PACKAGING / "dist"
 PYINSTALLER = "pyinstaller>=6.11,<7"
 PYWEBVIEW = "pywebview>=5.3,<6"
+# 3.50+ requires a newer GLib than Ubuntu 22.04 provides.
+PYGOBJECT = "PyGObject==3.48.2"
 
 
 def log(message: str) -> None:
@@ -128,6 +130,8 @@ def build_app(stage: Path, *, window: bool) -> Path:
     command = [uv, "run", "--project", str(BACKEND), "--with", PYINSTALLER]
     if window:
         command += ["--with", PYWEBVIEW]
+        if target_os() == "linux":
+            command += ["--with", PYGOBJECT]
     command += [
         "pyinstaller",
         str(PACKAGING / "synex.spec"),
@@ -138,7 +142,11 @@ def build_app(stage: Path, *, window: bool) -> Path:
         "--workpath",
         str(WORK / "pyinstaller"),
     ]
-    run(command, cwd=ROOT, env={**os.environ, "SYNEX_STAGE": str(stage)})
+    run(
+        command,
+        cwd=ROOT,
+        env={**os.environ, "SYNEX_STAGE": str(stage), "SYNEX_BUILD_WINDOW": str(int(window))},
+    )
     built = DIST / ("Synex.app" if target_os() == "macos" else "Synex")
     if not built.exists():
         raise SystemExit(f"PyInstaller did not create {built}")
@@ -347,7 +355,7 @@ def main(argv: list[str] | None = None) -> int:
 
     build_ui(stage, clean=args.clean)
     stage_worker(stage, args.worker.resolve())
-    window = not args.no_window and target_os() in ("windows", "macos")
+    window = not args.no_window
     built = build_app(stage, window=window)
     add_extras(built)
     if macos:
