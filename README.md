@@ -11,6 +11,15 @@ SSH terminal, live monitoring, Docker, SFTP and git deploys in a single desktop 
 [![core](https://github.com/ZeroDDP/Synex/actions/workflows/rust.yml/badge.svg)](https://github.com/ZeroDDP/Synex/actions/workflows/rust.yml)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20·%20Linux%20·%20macOS-lightgrey)
+
+<p align="center">
+  <a href="https://github.com/ZeroDDP/Synex/releases/tag/v0.6.0">
+    <img src="https://img.shields.io/badge/Download_Synex-v0.6.0_Pre--release-D35400?style=for-the-badge&logo=github&logoColor=white" alt="Download Synex v0.6.0 pre-release">
+  </a>
+  <br>
+  <sub>Windows · Linux · macOS</sub>
+</p>
+
 <!-- TODO(release): бейдж последнего релиза, когда появится первый тег
 ![Release](https://img.shields.io/github/v/release/ZeroDDP/Synex?include_prereleases)
 -->
