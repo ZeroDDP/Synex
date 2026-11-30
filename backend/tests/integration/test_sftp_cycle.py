@@ -2,6 +2,8 @@
 
 Критерий MVP по SFTP: файл не меньше 100 МБ уходит на сервер и возвращается без ошибок.
 Размер файла задаёт SYNEX_TEST_SFTP_MB (по умолчанию 100).
+Лимит одной операции в сценарии с папкой задаёт SYNEX_TEST_SFTP_FOLDER_TIMEOUT
+(300 с для локального sshd, 600 с для внешнего сервера).
 """
 
 from __future__ import annotations
@@ -9,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import shlex
 import time
 import uuid
 from pathlib import Path
@@ -41,7 +44,26 @@ async def workspace(ui: UI, ssh_target: SSHTarget):
     try:
         yield session_id, base, directory
     finally:
-        await ui.api.delete(f"{base}/entry", params={"path": directory, "recursive": "true"})
+        # A failed assertion can leave a transfer writing into this workspace.
+        transfers = await ui.api.get(
+            "/api/sftp/transfers", params={"session_id": session_id, "active": "true"}
+        )
+        transfers.raise_for_status()
+        for transfer in transfers.json():
+            cancelled = await ui.api.delete(f"/api/sftp/transfers/{transfer['id']}")
+            cancelled.raise_for_status()
+            if cancelled.json()["status"] in ACTIVE:
+                await wait_transfer(ui, transfer["id"], 120)
+        # Clean up only the directory created here, in one SSH round trip.
+        # The SFTP recursive delete itself is exercised in test_file_manager_full_cycle.
+        removed = await ui.exec(session_id, f"rm -rf -- {shlex.quote(directory)}")
+        assert removed["exit_code"] == 0, removed
+
+
+@pytest.fixture
+def folder_timeout() -> float:
+    default = "600" if os.environ.get("SYNEX_TEST_SSH_HOST") else "300"
+    return float(os.environ.get("SYNEX_TEST_SFTP_FOLDER_TIMEOUT", default))
 
 
 def sha256_of(path: Path) -> str:
@@ -242,7 +264,9 @@ def read_tree(root: Path) -> dict[str, bytes | None]:
     }
 
 
-async def test_folder_goes_to_the_server_and_back(ui: UI, workspace, tmp_path: Path):
+async def test_folder_goes_to_the_server_and_back(
+    ui: UI, workspace, tmp_path: Path, folder_timeout: float
+):
     """Папка целиком: вложенные папки, пустая папка, имена с пробелами, кавычками и
     кириллицей, сотня файлов. На сервер, обратно, объединение с существующей."""
     session_id, base, directory = workspace
@@ -275,9 +299,9 @@ async def test_folder_goes_to_the_server_and_back(ui: UI, workspace, tmp_path: P
         assert (up.json()["kind"], up.json()["remote_path"]) == ("dir", f"{directory}/project")
         terminal = asyncio.ensure_future(ui.exec(session_id, "echo terminal-works"))
         progress: list[dict] = []
-        async with asyncio.timeout(300):
+        async with asyncio.timeout(folder_timeout):
             while not progress or progress[-1]["status"] in ACTIVE:
-                message = await events.next(timeout=300)
+                message = await events.next(timeout=folder_timeout)
                 if message["type"] == "sftp.transfer" and message["data"]["id"] == up.json()["id"]:
                     progress.append(message["data"])
         upload_seconds = time.monotonic() - started
@@ -316,7 +340,7 @@ async def test_folder_goes_to_the_server_and_back(ui: UI, workspace, tmp_path: P
         },
     )
     assert down.status_code == 202, down.text
-    info = await wait_transfer(ui, down.json()["id"], 300)
+    info = await wait_transfer(ui, down.json()["id"], folder_timeout)
     download_seconds = time.monotonic() - started
     assert (info["status"], info["skipped"]) == ("completed", []), info
     assert (info["files_done"], info["bytes_done"]) == (files_total, bytes_total)
@@ -337,7 +361,7 @@ async def test_folder_goes_to_the_server_and_back(ui: UI, workspace, tmp_path: P
     assert (refused.status_code, refused.json()["error"]) == (409, "sftp_target_exists")
     merge = await ui.api.post(f"{base}/transfers", json={**body, "overwrite": True})
     assert merge.status_code == 202, merge.text
-    merged = await wait_transfer(ui, merge.json()["id"], 300)
+    merged = await wait_transfer(ui, merge.json()["id"], folder_timeout)
     assert (merged["status"], merged["skipped"]) == ("completed", []), merged
     assert merged["files_done"] == files_total + 1
     shown = await ui.exec(
@@ -360,7 +384,7 @@ async def test_folder_goes_to_the_server_and_back(ui: UI, workspace, tmp_path: P
         },
     )
     assert again.status_code == 202, again.text
-    second = await wait_transfer(ui, again.json()["id"], 300)
+    second = await wait_transfer(ui, again.json()["id"], folder_timeout)
     assert second["status"] == "completed", second
     assert second["skipped"] == [{"path": "etc-link", "reason": "Links are not transferred"}]
     assert (tmp_path / "second" / "server-only.txt").read_bytes() == b"only-here\n"
