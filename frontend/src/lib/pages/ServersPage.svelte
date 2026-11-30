@@ -13,19 +13,30 @@
   let reconnecting = false;
 
   $: displayServers = $servers.flatMap((server) => {
-    const connection = savedConnections.find(
+    const serverConnections = savedConnections.filter(
       (connection) =>
         `${connection.host.toLowerCase()}:${Number(connection.port || 22)}` ===
         String(server.id).toLowerCase()
     );
-    if (!connection) {
-      return [{ ...server, displayName: $serverUsernames[server.id] || '—' }];
+    const connectionUsernames = serverConnections
+      .map((connection) => connection.username)
+      .filter((username) => typeof username === 'string' && username.trim());
+    const usernames = [...new Set([
+      ...($serverUsernames[server.id] || []),
+      ...connectionUsernames
+    ])];
+    if (usernames.length === 0) {
+      return [{ ...server, displayId: server.id, displayName: '—' }];
     }
-    return [{
-      ...server,
-      displayName: connection.name,
-      host: `${connection.host}:${connection.port || 22}`
-    }];
+    return usernames.map((username) => {
+      const connection = serverConnections.find((item) => item.username === username);
+      return {
+        ...server,
+        displayId: `${server.id}:${username}`,
+        displayName: connection?.name || `${username}@${server.name}`,
+        host: connection ? `${connection.host}:${connection.port || 22}` : server.host
+      };
+    });
   });
 
   onMount(() => {
@@ -118,7 +129,7 @@
           <span class="cell cell-status">STATUS</span>
         </div>
 
-        {#each displayServers as server (server.id)}
+        {#each displayServers as server (server.displayId)}
           <div class="table-row">
             <span class="cell cell-name">{server.displayName}</span>
             <span class="cell cell-host">{server.host}</span>

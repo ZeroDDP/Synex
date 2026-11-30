@@ -93,12 +93,12 @@ const initialServers = [];
 
 export const servers = writable(initialServers);
 
-/** @type {import('svelte/store').Writable<Record<string, string>>} */
+/** @type {import('svelte/store').Writable<Record<string, string[]>>} */
 export const serverUsernames = writable({});
 
 /** @param {unknown[]} sessions */
 export function setServerUsernames(sessions) {
-  /** @type {Record<string, string>} */
+  /** @type {Record<string, string[]>} */
   const usernames = {};
   for (const session of sessions) {
     if (
@@ -109,7 +109,10 @@ export function setServerUsernames(sessions) {
       Number.isInteger(session.port)
     ) {
       const key = `${session.host.toLowerCase()}:${session.port}`;
-      if (typeof usernames[key] !== 'string') usernames[key] = session.username;
+      const username = session.username.trim();
+      if (!username) continue;
+      if (!usernames[key]) usernames[key] = [];
+      if (!usernames[key].includes(username)) usernames[key].push(username);
     }
   }
   serverUsernames.set(usernames);

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { BACKEND_URL } from '../api/config.js';
   import { selectedServerId, servers } from '../stores.js';
+  import { uniqueSshServers } from '../sshIdentity.js';
   import { onEvent } from '../ws.js';
 
   let sessions = [];
@@ -23,6 +24,7 @@
   let logsVersion = 0;
   let requestedSessionId = '';
 
+  $: visibleSessions = uniqueSshServers(sessions);
   $: currentServerId = $selectedServerId || $servers[0]?.id || '';
   $: if (currentServerId !== observedServerId) {
     observedServerId = currentServerId;
@@ -33,7 +35,7 @@
   $: currentSessionId =
     sessionOverride ||
     matchingSession?.session_id ||
-    (!$selectedServerId && sessions.length === 1 ? sessions[0].session_id : '');
+    (!$selectedServerId && visibleSessions.length === 1 ? visibleSessions[0].session_id : '');
   $: if (currentSessionId !== requestedSessionId) {
     requestedSessionId = currentSessionId;
     void loadDocker(currentSessionId);
@@ -273,7 +275,7 @@
         <span class="server-label" title={serverLabel}>{serverLabel}</span>
       </div>
       <div class="docker-controls">
-        {#if sessions.length > 1}
+        {#if visibleSessions.length > 1}
           <label class="session-picker">
             <span class="sr-only">SSH session</span>
             <select
@@ -281,7 +283,7 @@
               on:change={(event) => (sessionOverride = event.currentTarget.value)}
             >
               <option value="">Select SSH session</option>
-              {#each sessions as session (session.session_id)}
+              {#each visibleSessions as session (session.session_id)}
                 <option value={session.session_id}>
                   {session.username}@{session.host}:{session.port}
                 </option>
@@ -312,13 +314,13 @@
 
     {#if !currentSessionId && !sessionsError}
       <div class="docker-empty">
-        {#if sessions.length === 0}
+        {#if visibleSessions.length === 0}
           <span>No active SSH sessions. Connect to a server to view its Docker containers.</span>
         {:else}
           <span>Select or connect to an SSH session for the selected server.</span>
-          {#if sessions.length === 1}
-            <button type="button" class="session-action" on:click={() => (sessionOverride = sessions[0].session_id)}>
-              Use {sessions[0].username}@{sessions[0].host}
+          {#if visibleSessions.length === 1}
+            <button type="button" class="session-action" on:click={() => (sessionOverride = visibleSessions[0].session_id)}>
+              Use {visibleSessions[0].username}@{visibleSessions[0].host}
             </button>
           {/if}
         {/if}

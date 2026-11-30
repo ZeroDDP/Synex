@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { BACKEND_URL } from '../api/config.js';
   import { selectedServerId } from '../stores.js';
+  import { uniqueSshServers } from '../sshIdentity.js';
   import { onEvent } from '../ws.js';
 
   export let onAddSession = () => {};
@@ -26,6 +27,7 @@
   let sessionRequest = 0;
   let directoryRequest = 0;
 
+  $: visibleSessions = uniqueSshServers(sessions);
   $: visibleEntries = searchResults
     ? searchResults.entries
     : (listing?.entries || []).filter((entry) =>
@@ -327,7 +329,7 @@
             >V</button>
             {#if sessionMenuOpen}
               <div class="session-menu" role="listbox" aria-label="SSH sessions">
-                {#each sessions as session (session.session_id)}
+                {#each visibleSessions as session (session.session_id)}
                   <button
                     type="button"
                     role="option"

@@ -35,7 +35,7 @@
   $: currentServerId = $selectedServerId || $servers[0]?.id || '';
   $: currentServer = $servers.find((server) => server.id === currentServerId) || null;
   $: serverLabel = currentServer
-    ? [$serverUsernames[currentServer.id], currentServer.name].filter(Boolean).join('@')
+    ? [$serverUsernames[currentServer.id]?.join(', '), currentServer.name].filter(Boolean).join('@')
     : currentServerId;
 
   $: if (currentServerId !== requestedServerId) {

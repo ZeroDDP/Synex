@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { BACKEND_URL } from './api/config.js';
-  import { sshConnectionName, sshServerKey, uniqueSshServers } from './sshIdentity.js';
+  import { sshConnectionName, sshTargetKey, uniqueSshServers } from './sshIdentity.js';
 
   export let onClose = () => {};
   /** @type {(session: { session_id: string }) => void} */
@@ -423,11 +423,11 @@
         }
         activeSessions = sessions;
         savedConnections = connections;
-        const target = { host, port: Number(port) };
-        const targetKey = sshServerKey(target);
-        if (targetKey && [...sessions, ...connections].some((item) => sshServerKey(item) === targetKey)) {
+        const target = { host, port: Number(port), username };
+        const targetKey = sshTargetKey(target);
+        if (targetKey && [...sessions, ...connections].some((item) => sshTargetKey(item) === targetKey)) {
           throw new Error(
-            'This server already exists. Select it from the server list instead of adding it again.'
+            'This server already exists for that username. Select it from the server list instead of adding it again.'
           );
         }
         const payload = await connectionPayload();
