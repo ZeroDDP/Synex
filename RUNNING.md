@@ -195,6 +195,12 @@ You can check the backend without the UI:
   it is open. Without an SSH server: `WS_FAKE_METRICS=true` in `backend/.env`, then the
   stream contains the test server `demo.synex.local`.
 
+### SSH private keys
+
+Enter the absolute key path in **SSH Key** and fill in **Passphrase** if required. Browser **Browse** uses the file input and imports the key into the key vault when the browser cannot provide a local path. The desktop exposes a [native bridge](packaging/README.md#native-ssh-key-picker) for wiring Browse to the OS dialog.
+
+To start on another loopback port, pass `--port 8123`. An explicit argument overrides `PORT` from both the environment and `synex.env`.
+
 ## Settings
 
 `backend/.env` (the template with every setting described: `backend/.env.example`). An empty

@@ -90,6 +90,10 @@ bash packaging/macos/build.sh               # macOS: готовый воркер
 На Linux `sh install.sh` в распакованной папке добавляет Synex в меню приложений
 (`--remove` убирает).
 
+## Нативный выбор SSH-ключа
+
+В окне pywebview дождитесь `pywebviewready` или проверьте наличие `window.pywebview?.api?.choose_ssh_key` на момент нажатия Browse. Метод возвращает Promise с абсолютным путём или `null` при отмене. Он доступен окну с локальным URL Synex и не читает файл. Frontend передаёт полученный путь как `key_path` и при необходимости добавляет `passphrase` в запрос подключения. При `null` сохраните прежний выбор. Если метода нет, вызовите существующий `input[type=file]`.
+
 ## Память
 
 [`measure_memory.py`](measure_memory.py) запускает сборку (или backend из исходников) с
@@ -138,15 +142,17 @@ uv run --project backend --with psutil python packaging/measure_memory.py \
    **PowerShell** (Windows):
 
    ```powershell
-   git tag vX.Y.Z
-   git push origin vX.Y.Z
+   git fetch origin main --tags
+   git tag -a vX.Y.Z origin/main -m "Synex X.Y.Z"
+   git push origin refs/tags/vX.Y.Z
    ```
 
    **bash** (Linux, macOS):
 
    ```bash
-   git tag vX.Y.Z
-   git push origin vX.Y.Z
+   git fetch origin main --tags
+   git tag -a vX.Y.Z origin/main -m "Synex X.Y.Z"
+   git push origin refs/tags/vX.Y.Z
    ```
 
 3. [Workflow выпуска](../.github/workflows/release.yml) собирает Windows, Linux и macOS

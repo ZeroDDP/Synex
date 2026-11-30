@@ -90,6 +90,10 @@ prints the version. From the sources: `uv run python -m app.desktop` in `backend
 On Linux, `sh install.sh` inside the unpacked folder adds Synex to the applications menu
 (`--remove` takes it away).
 
+## Native SSH key picker
+
+In pywebview, wait for `pywebviewready` or check for `window.pywebview?.api?.choose_ssh_key` when Browse is pressed. The Promise resolves to an absolute path or `null` on cancellation. The bridge is available to the local Synex window and returns only the path. Send it as `key_path` with an optional `passphrase` in the SSH request. A cancelled dialog leaves the current selection in place. If the method is absent, use the existing `input[type=file]`.
+
 ## Memory
 
 [`measure_memory.py`](measure_memory.py) starts a build (or the backend from sources) with
@@ -138,15 +142,17 @@ The window adds its WebView: measure it on Windows and macOS with `--window`.
    **PowerShell** (Windows):
 
    ```powershell
-   git tag vX.Y.Z
-   git push origin vX.Y.Z
+   git fetch origin main --tags
+   git tag -a vX.Y.Z origin/main -m "Synex X.Y.Z"
+   git push origin refs/tags/vX.Y.Z
    ```
 
    **bash** (Linux, macOS):
 
    ```bash
-   git tag vX.Y.Z
-   git push origin vX.Y.Z
+   git fetch origin main --tags
+   git tag -a vX.Y.Z origin/main -m "Synex X.Y.Z"
+   git push origin refs/tags/vX.Y.Z
    ```
 
 3. The [release workflow](../.github/workflows/release.yml) builds Windows, Linux and macOS

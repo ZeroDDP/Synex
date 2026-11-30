@@ -7,7 +7,13 @@ for Windows, Linux and macOS.
 
 [Русская версия](CHANGELOG.ru.md)
 
-## [0.4.0] — unreleased
+## [0.5.0] - 2026-11-28
+
+- Added the Docker screen with SSH session selection, container and resource views, container actions and recent logs.
+- Added SSH session recovery using saved connections and keys. Terminal and Servers update their selection after a session is replaced.
+- Added an animated demo to the README.
+
+## [0.4.0] - 2026-11-26
 
 - Files loads the current directory with one request. The backend checks SFTP symlink targets in one bounded batch without listing their contents.
 - Updated SSH connection, session selection and Terminal.

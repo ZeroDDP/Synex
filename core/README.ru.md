@@ -737,9 +737,13 @@ SFTP-действия используют ту же SSH-сессию, что и
 - **Прогресс SFTP** (промежуточные кадры `status: "progress"`).
 - **Переиспользование SFTP-канала** в рамках сессии.
 - **Передача папок** (`sftp_upload_dir`, `sftp_download_dir`).
-- **Сборки под musl и macOS**, сборка Windows-exe с SFTP.
+- **Сборки под musl**.
 
-**Вне зоны воркера:** backend пока не передаёт `host_key_fingerprint` (TOFU) и пока управляет Docker через `docker` CLI.
+### Интеграция с Synex
+
+Готовые воркеры Windows x64, Linux x64, macOS Intel и Apple Silicon поставляются с Synex. Backend передаёт подтверждённый `host_key_fingerprint` и вызывает `docker_*` через IPC. Экран Docker из 0.5.0 использует API Backend.
+
+Для следующих версий Core остаются PTY и потоковые ответы обычного SSH, отдельный `synex_plugin_host`, переиспользование SFTP-канала, метаданные цели ссылок и восстановление UTF-8 на границах чанков Docker.
 
 ## 10. Docker
 

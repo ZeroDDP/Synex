@@ -38,6 +38,8 @@ git push -u origin backend/search         # then open a PR on GitHub
 
 Merge the changes and check the Windows, Linux, macOS Intel and macOS ARM64 matrix. Align `VERSION`, the Python package version and both changelog entries at the commit you tag. Pushing `vX.Y.Z` starts publishing. The release includes the MIT license. Store Apple signing and API keys in GitHub Secrets for the release environment.
 
+After changing the Python package version, refresh its lockfile with `uv lock --project backend`. Wait for the release matrix on UI and dependency PRs. Before pushing the tag, check that it points to current `origin/main` and that both changelogs contain its entry.
+
 ## What must not be committed
 
 - `.env`, keys and tokens: they live only in `.env`.
