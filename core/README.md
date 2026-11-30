@@ -739,9 +739,11 @@ The tests do not cover this scenario automatically.
 - **SFTP progress** (intermediate frames with `status: "progress"`).
 - **SFTP channel reuse** within a session.
 - **Folder transfer** (`sftp_upload_dir`, `sftp_download_dir`).
-- **musl and macOS builds**, Windows exe build with SFTP.
+- **musl builds**. Desktop releases include Windows x64, Linux x64, Intel Mac and Apple Silicon workers.
 
-**Out of the worker's scope:** the backend does not pass `host_key_fingerprint` yet (TOFU), and it still manages Docker through the `docker` CLI.
+The backend passes the confirmed `host_key_fingerprint` to the worker and routes Docker operations through `docker_*` IPC. The Docker screen added in 0.5.0 uses the backend API.
+
+Core follow-ups include PTY and SSH output streaming over IPC, a separate `synex_plugin_host`, reusable SFTP channels, link-target metadata and preserving UTF-8 across Docker chunks.
 
 ## 10. Docker
 

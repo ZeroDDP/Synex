@@ -28,6 +28,14 @@ Synex поставляется как desktop-приложение: одна п�
 PyInstaller (и pywebview для окна на Windows и macOS) ставится только на время сборки
 (`uv run --with`), в `uv.lock` их нет.
 
+Для Linux с GUI на Debian/Ubuntu установите зависимости для сборки PyGObject:
+
+```bash
+sudo apt install gcc pkg-config libcairo2-dev libgirepository1.0-dev gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+```
+
+Сборка включает Python и PyGObject. Системные GTK и WebKitGTK остаются общими для приложения и процессов WebKit. Для готового архива нужны только runtime-пакеты из [инструкции запуска](../RUNNING.ru.md#запуск-готовой-сборки). CI проверяет отдельное окно в Xvfb, соединение UI через `/ws` и выход после закрытия окна.
+
 ## Как собрать
 
 Из корня репозитория; результат в `packaging/dist`.
@@ -77,8 +85,8 @@ bash packaging/macos/build.sh               # macOS: готовый воркер
 - если Synex уже запущен, открывает его снова, а не вторую копию;
 - запускает backend на `127.0.0.1:8000`; backend запускает воркер из сборки и отдаёт UI
   (`UI_DIR`);
-- открывает окно (WebView2 на Windows 10/11, WebKit на macOS) или браузер (Linux или
-  `--browser`); закрыли окно — backend и воркер останавливаются;
+- открывает окно (WebView2 на Windows 10/11, WebKit на macOS, GTK/WebKitGTK на Linux).
+  `--browser` открывает браузер. Закрытие нативного окна останавливает backend и воркер;
 - у сборок для Windows и macOS нет консоли: журнал — `logs/synex.log` в папке данных
   (прошлый запуск — `synex.log.1`).
 
@@ -89,6 +97,10 @@ bash packaging/macos/build.sh               # macOS: готовый воркер
 
 На Linux `sh install.sh` в распакованной папке добавляет Synex в меню приложений
 (`--remove` убирает).
+
+## Нативный выбор SSH-ключа
+
+В окне pywebview дождитесь `pywebviewready` или проверьте наличие `window.pywebview?.api?.choose_ssh_key` на момент нажатия Browse. Метод возвращает Promise с абсолютным путём или `null` при отмене. Он доступен окну с локальным URL Synex и не читает файл. Frontend передаёт полученный путь как `key_path` и при необходимости добавляет `passphrase` в запрос подключения. При `null` сохраните прежний выбор. Если метода нет, вызовите существующий `input[type=file]`.
 
 ## Память
 
@@ -138,15 +150,17 @@ uv run --project backend --with psutil python packaging/measure_memory.py \
    **PowerShell** (Windows):
 
    ```powershell
-   git tag vX.Y.Z
-   git push origin vX.Y.Z
+   git fetch origin main --tags
+   git tag -a vX.Y.Z origin/main -m "Synex X.Y.Z"
+   git push origin refs/tags/vX.Y.Z
    ```
 
    **bash** (Linux, macOS):
 
    ```bash
-   git tag vX.Y.Z
-   git push origin vX.Y.Z
+   git fetch origin main --tags
+   git tag -a vX.Y.Z origin/main -m "Synex X.Y.Z"
+   git push origin refs/tags/vX.Y.Z
    ```
 
 3. [Workflow выпуска](../.github/workflows/release.yml) собирает Windows, Linux и macOS

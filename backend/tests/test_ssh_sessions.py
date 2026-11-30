@@ -7,6 +7,7 @@ import asyncio
 import time
 from pathlib import Path
 
+import msgpack
 import pytest
 
 from app.core.config import settings
@@ -17,6 +18,7 @@ from app.plugins.ssh.manager import (
     SSH_SESSION_EVENT,
 )
 from app.worker.manager import STATUS_WORKER_EXITED, WORKER_STATUS_EVENT
+from tests.fake_worker import FakeWorkerProtocol
 from tests.ssh_helpers import make_api
 
 
@@ -173,23 +175,36 @@ async def test_each_session_has_its_own_worker_connection(ssh, fake_worker, conn
     assert sorted(owners, key=sorted) == sorted([{first}, {second}], key=sorted)
 
 
-async def test_sessions_run_commands_in_parallel(shell_ssh, connect_body):
-    """Воркер выполняет запросы одного подключения по очереди: параллельность даёт
-    только отдельное подключение на сессию."""
-    first = (await open_session(shell_ssh, connect_body))["session_id"]
-    second = (await open_session(shell_ssh, connect_body))["session_id"]
+async def test_sessions_run_commands_in_parallel(ssh, connect_body, monkeypatch):
+    """Оба ssh_exec должны дойти до воркера до ответа на любой из них."""
+    first = (await open_session(ssh, connect_body))["session_id"]
+    second = (await open_session(ssh, connect_body))["session_id"]
+    original = FakeWorkerProtocol._handle
+    waiting: set[str] = set()
+    both_arrived = asyncio.Event()
+
+    async def wait_for_both(protocol: FakeWorkerProtocol, body: bytes) -> None:
+        request = msgpack.unpackb(body, raw=False)
+        if request["action"] == "ssh_exec":
+            waiting.add(request["id"])
+            if waiting == {first, second}:
+                both_arrived.set()
+            await both_arrived.wait()
+        await original(protocol, body)
+
+    # _handle вызывается под lock отдельного IPC-подключения.
+    monkeypatch.setattr(FakeWorkerProtocol, "_handle", wait_for_both)
 
     async def run(session_id: str, command: str) -> dict:
-        response = await shell_ssh.api.post(
-            f"/api/ssh/sessions/{session_id}/exec", json={"command": command}
+        response = await ssh.api.post(
+            f"/api/ssh/sessions/{session_id}/exec", json={"command": command, "track_cwd": False}
         )
         assert response.status_code == 200, response.text
         return response.json()
 
-    started = time.monotonic()
-    a, b = await asyncio.gather(run(first, "sleep 0.6; echo a"), run(second, "sleep 0.6; echo b"))
-    assert (a["stdout"], b["stdout"]) == ("a", "b")
-    assert time.monotonic() - started < 1.1
+    async with asyncio.timeout(10):
+        a, b = await asyncio.gather(run(first, "echo a"), run(second, "echo b"))
+    assert (a["stdout"], b["stdout"]) == ("ran: echo a", "ran: echo b")
 
 
 async def test_falls_back_to_shared_connection(shell_worker, missing_socket_path, connect_body):

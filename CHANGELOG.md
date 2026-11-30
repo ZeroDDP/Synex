@@ -7,7 +7,21 @@ for Windows, Linux and macOS.
 
 [Русская версия](CHANGELOG.ru.md)
 
-## [0.4.0] — unreleased
+## [0.6.0] - 2026-11-30
+
+- The Linux build opens a GTK/WebKitGTK desktop window. Pass `--browser` to use the browser.
+- The SSH form can close active sessions and delete saved connections.
+- The desktop bridge provides a native SSH private key picker. It returns an absolute local path or cancellation. The Browse button still needs to call the bridge.
+- Fixed desktop port override precedence and IPv6 loopback startup. A generic `{"status":"ok"}` response no longer identifies an existing Synex instance.
+- Release builds check version and lockfile consistency. UI and dependency changes also trigger the build matrix in pull requests.
+
+## [0.5.0] - 2026-11-28
+
+- Added the Docker screen with SSH session selection, container and resource views, container actions and recent logs.
+- Added SSH session recovery using saved connections and keys. Terminal and Servers update their selection after a session is replaced.
+- Added an animated demo to the README.
+
+## [0.4.0] - 2026-11-26
 
 - Files loads the current directory with one request. The backend checks SFTP symlink targets in one bounded batch without listing their contents.
 - Updated SSH connection, session selection and Terminal.

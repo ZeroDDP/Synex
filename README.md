@@ -39,12 +39,12 @@ workspace, and every part of it is a plugin you can switch on or off while the a
 
 | | Module | What it does | Backend | UI |
 |---|---|---|:---:|:---:|
-| 🔐 | **SSH** | Several sessions at once with a terminal each, encrypted key vault, saved connections. Server keys are verified on first use (TOFU); keys already in `~/.ssh/known_hosts` are trusted automatically | ✅ | 🚧 |
+| 🔐 | **SSH** | Several sessions at once with a terminal each, encrypted key vault, saved connections. Server keys are verified on first use (TOFU); keys already in `~/.ssh/known_hosts` are trusted automatically | ✅ | ✅ |
 | 📈 | **Monitoring** | CPU, RAM, disks, network and GPU of every connected server, streamed to the UI twice a second, with avg / min / max over a window | ✅ | ✅ |
 | 🔔 | **Alerts** | CPU, memory, disk, GPU temperature and "server does not respond" thresholds for every connected server, with history and acknowledgement | ✅ | 🚧 |
 | 📜 | **Logs** | systemd journal with filters by unit, level, time and text, log files from `/var/log`, both live | ✅ | 🚧 |
-| 🐳 | **Docker** | Containers on the server: list, start, stop, restart, remove, read logs and follow them live | ✅ | 🚧 |
-| 📁 | **Files** | Two-pane SFTP manager: browse, upload and download files and whole folders, SHA-256 verification, progress and cancel | ✅ | 🚧 |
+| 🐳 | **Docker** | Containers on the server: list, start, stop, restart, remove, read logs and follow them live | ✅ | ✅ |
+| 📁 | **Files** | Two-pane SFTP manager: browse, upload and download files and whole folders, SHA-256 verification, progress and cancel | ✅ | ✅ |
 | 🚀 | **Git** | Repositories on the server: status, history, fetch, fast-forward pull and deploy with your own command | ✅ | 🚧 |
 | 🧩 | **Plugins** | Every module is a plugin: enable or disable it at runtime, the choice survives a restart | ✅ | — |
 
@@ -159,7 +159,7 @@ Ready builds are on the [releases page](https://github.com/ZeroDDP/Synex/release
 | OS | File |
 |---|---|
 | Windows 10/11 x64 | `Synex-<version>-windows-x64-setup.exe` (installer) or `…-windows-x64.zip` |
-| Linux x86_64 | `Synex-<version>-linux-x64.tar.gz`: unpack, run `Synex` (`sh install.sh` adds it to the menu) |
+| Linux x86_64 | `Synex-<version>-linux-x64.tar.gz`: unpack, install GTK/WebKitGTK, run `Synex` (`sh install.sh` adds it to the menu) |
 | macOS (Apple Silicon / Intel) | `Synex-<version>-macos-arm64.zip` / `…-macos-x64.zip` with `Synex.app` |
 
 See [RUNNING.md](RUNNING.md#run-a-downloaded-build) for launching a download, including signature verification and quarantine on macOS. Builds include the MIT license.
@@ -229,7 +229,8 @@ into `main` with green checks. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 - [x] SFTP: files and whole folders with verification
 - [x] Git: pull and deploy
 - [x] Plugin manager: switch modules at runtime
-- [ ] UI: terminal, file manager, Docker and git screens
+- [x] UI: Terminal, Files and Docker screens
+- [ ] UI: Git screen and external plugin installation
 - [x] Desktop builds for Windows, Linux and macOS (v0.1.0)
 - [ ] Release Candidate v1.0.0-rc1
 - [x] Cancel SSH commands and companion SFTP transfers in the worker
@@ -238,7 +239,16 @@ into `main` with green checks. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <!-- TODO(release): ссылка на CHANGELOG или страницу релизов после v1.0.0-rc1 -->
 
-### Team status for 0.4.0
+### Team status for 0.6.0
+
+| Team | Implemented | Open |
+|---|---|---|
+| Backend | SSH, SFTP, Git and Docker APIs; native key path picker in pywebview; external plugin IPC and REST/WS with a test host | Desktop and upgrade acceptance tests; verification with the real plugin host; PTY and SSH streaming adapters after Core support |
+| Core | Windows, Linux and macOS workers; Docker Engine over SSH, SFTP, cancellation and Docker follow | PTY and SSH streaming over IPC, `synex_plugin_host`, SFTP channel reuse and cheaper link metadata, preserving UTF-8 across Docker chunks |
+| Frontend | Terminal and Files; Docker screen with actions, stats and recent logs; SSH recovery, session closure and profile deletion | Wire Browse to `choose_ssh_key`; add Docker log following, the Git screen and plugin installation UI; add PTY controls once Core supports them |
+| Release | Windows x64, Linux x64, Intel Mac and Apple Silicon builds with CI startup and memory checks; GTK/WebKitGTK window on Linux | Test the native picker on Windows and macOS. Apple Developer ID signing and notarization. |
+
+## Team status for 0.4.0
 
 | Team | Implemented | Open |
 |---|---|---|
