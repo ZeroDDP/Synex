@@ -5,6 +5,7 @@
   --synex-bg-surface: #13171c;
   --synex-bg-hover: #1a2029;
   --synex-bg-active: rgba(156, 92, 32, 0.5);
+  --synex-bg-status-active: rgba(156, 92, 32, 0.28);
 
   /* Borders */
   --synex-border-subtle: #1e2530;

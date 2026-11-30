@@ -28,7 +28,7 @@ export function sshConnectionName(target, existingConnections) {
 export function uniqueSshServers(items) {
   const seen = new Set();
   return items.filter((item) => {
-    const key = sshServerKey(item);
+    const key = sshTargetKey(item);
     if (!key || seen.has(key)) return false;
     seen.add(key);
     return true;

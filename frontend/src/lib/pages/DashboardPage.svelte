@@ -14,6 +14,16 @@
   $: rangePoints = selectedRange === '1m' ? 120 : selectedRange === '1h' ? 7200 : 600;
   $: rangeStartLabel = selectedRange === '1m' ? '-1 min' : selectedRange === '1h' ? '-1 hr' : '-5 min';
   $: rangeMiddleLabel = selectedRange === '1m' ? '-30 sec' : selectedRange === '1h' ? '-30 min' : '-2:30 min';
+  $: displayServers = $servers.flatMap((server) => {
+    const usernames = $serverUsernames[server.id]?.length
+      ? $serverUsernames[server.id]
+      : [''];
+    return usernames.map((username) => ({
+      ...server,
+      username,
+      displayId: `${server.id}:${username}`
+    }));
+  });
 
   /** @param {{ value: number|null, max: number }} card */
   function fraction(card) {
@@ -164,7 +174,7 @@
   <section class="panel status-panel">
     <h2 class="panel-title">SERVER STATUS</h2>
     <ul class="status-list">
-      {#each $servers as server (server.id)}
+      {#each displayServers as server (server.displayId)}
         <li class:status-row--active={$selectedServerId === server.id}>
           <button
             type="button"
@@ -174,7 +184,7 @@
           >
             <span class="status-id">
               <span class="status-name">
-                {#if $serverUsernames[server.id]}{$serverUsernames[server.id]}@{/if}{server.name}
+                {#if server.username}{server.username}@{/if}{server.name}
               </span>
               <span class="status-host">{server.host}</span>
             </span>
@@ -185,7 +195,7 @@
           </button>
         </li>
       {/each}
-      {#if $servers.length === 0}
+      {#if displayServers.length === 0}
         <li class="status-empty">
           <span>No servers yet</span>
           <button type="button" class="add-server" on:click={onAddServer}>Add new server</button>
@@ -511,7 +521,7 @@
 
   .status-list > li.status-row--active {
     border-left-color: var(--synex-accent);
-    background: var(--synex-bg-active);
+    background: var(--synex-bg-status-active);
   }
 
   .status-row {
@@ -519,10 +529,10 @@
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    min-height: 50px;
-    padding: var(--synex-space-3) clamp(16px, 4vw, 56px);
+    min-height: 44px;
+    padding: var(--synex-space-2) clamp(16px, 3vw, 40px);
     border: 0;
-    border-radius: inherit;
+    border-radius: 0;
     background: transparent;
     color: inherit;
     font: inherit;
@@ -587,14 +597,14 @@
     display: flex;
     align-items: center;
     gap: var(--synex-space-2);
-    font-size: var(--font-size-20);
-    letter-spacing: 0.06em;
+    font-size: var(--font-size-12);
+    letter-spacing: 0.04em;
     text-transform: uppercase;
   }
 
   .status-dot {
-    width: 9px;
-    height: 9px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
     background: currentColor;
   }

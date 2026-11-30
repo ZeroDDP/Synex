@@ -12,7 +12,6 @@
   import { onEvent } from '../ws.js';
   import {
     sshConnectionName,
-    sshServerKey,
     sshTargetKey,
     uniqueSshServers
   } from '../sshIdentity.js';
@@ -686,8 +685,7 @@
       !connectionNames.some((connection) =>
         (session.connection_id
           ? connection.id === session.connection_id
-          : sshTargetKey(connection) === sshTargetKey(session)) ||
-        sshServerKey(connection) === sshServerKey(session)
+          : sshTargetKey(connection) === sshTargetKey(session))
       )
   ));
 
@@ -818,7 +816,7 @@
     ) {
       throw new Error('Backend returned invalid saved connections.');
     }
-    const existing = data.find((connection) => sshServerKey(connection) === sshServerKey(session));
+    const existing = data.find((connection) => sshTargetKey(connection) === sshTargetKey(session));
     if (existing) {
       connectionNames = data;
       return existing;
