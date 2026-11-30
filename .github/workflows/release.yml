@@ -19,6 +19,11 @@ on:
       - "VERSION"
       - "LICENSE"
       - "backend/app/desktop.py"
+      - "backend/pyproject.toml"
+      - "backend/uv.lock"
+      - "frontend/package-lock.json"
+      - "frontend/package.json"
+      - "frontend/src/**"
       - ".github/workflows/release.yml"
   workflow_dispatch:
 
@@ -69,6 +74,11 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+      - name: Check backend package version and lockfile
+        shell: bash
+        run: |
+          uv run --no-project --python 3.12 python -c "from pathlib import Path; import tomllib; version = Path('VERSION').read_text().strip(); package = tomllib.loads(Path('backend/pyproject.toml').read_text(encoding='utf-8'))['project']['version']; assert version == package, f'VERSION is {version}, backend package version is {package}'"
+          uv lock --project backend --check
       - uses: actions/setup-node@v5
         with:
           node-version: "22"
