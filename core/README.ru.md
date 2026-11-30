@@ -96,7 +96,7 @@ Request {
 }
 ```
 
-Общие поля `payload` для всех действий: `command`, `connection`, `remote_path`, `local_path`, `destination_path`, `target_id` (только для `cancel`). Остальные поля конкретного действия — в разделе 5 и разделе 8.
+Общие поля `payload` для всех действий: `command`, `connection`, `remote_path`, `local_path`, `destination_path`, `session_id` (PTY), `target_id` (только для `cancel`). Остальные поля конкретного действия — в разделе 5 и разделе 8.
 
 ### 4.4. Схема ответа (Rust → Python)
 
@@ -348,11 +348,11 @@ Response {
 
 - Успех: `status: "ok"`, `stdout: "Disconnected id: sess-1"`.
 - Сессии нет: `status: "error"`, `stderr: "Session not found"`.
-- Если на сессии ещё идёт `ssh_exec` или SFTP-передача, она сначала отменяется (как `cancel`), а закрытие ждёт её завершения.
+- Если на сессии ещё идёт `ssh_exec`, SFTP-передача или открыт PTY, он сначала отменяется (как `cancel`), а закрытие ждёт завершения операции.
 
 ### 5.5. `cancel` — отмена текущей операции
 
-Останавливает действие, которое сейчас выполняется на сессии: `ssh_exec`, `sftp_upload_file` или `sftp_download_file`. Отменять больше нечего — остальные действия короткие и в очереди на отмену не попадают.
+Останавливает действие, которое сейчас выполняется на сессии: `ssh_exec`, `sftp_upload_file`, `sftp_download_file` или `ssh_pty_open`. Отменять больше нечего — остальные действия короткие и в очереди на отмену не попадают.
 
 **Запрос:**
 
@@ -366,7 +366,7 @@ Response {
 }
 ```
 
-`target_id` — `id` сессии (тот же, что в `ssh_connect`). На сессию одновременно идёт не больше одной операции, поэтому отдельный id операции не нужен.
+`target_id` — `id` сессии (тот же, что в `ssh_connect`). Для `ssh_exec`/SFTP на сессии одновременно идёт не больше одной такой операции; открытый PTY тоже адресуется `id` сессии.
 
 **Ответ на сам `cancel`** (приходит сразу):
 
@@ -401,10 +401,85 @@ Response {
 | ----------------------------------------- | ---------------------------------------------------------------------------- |
 | `ssh_exec`                                | Удалённому процессу шлётся `TERM`, через 3 с — `KILL`. `exit_code: 143`      |
 | `sftp_upload_file` / `sftp_download_file` | Копирование обрывается сразу, файлы закрываются. Частичный файл не удаляется |
+| `ssh_pty_open`                            | Канал PTY закрывается; подписчики получают `closed` с `cause: "cancelled"`   |
 
 Порядок важен: если отмена пришла до того, как команда начала выполняться (ждала очередь на сессию), она не запускается вовсе. Воркер обрабатывает IPC отдельно от действий, поэтому `cancel` доходит, пока команда/передача ещё идёт.
 
-При закрытии IPC-соединения (клиент отключился) воркер отменяет все действия этого соединения и закрывает его сессии.
+При закрытии IPC-соединения (клиент отключился) воркер отменяет все действия этого соединения, закрывает его PTY и сессии.
+
+### 5.6. PTY — интерактивный терминал
+
+Интерактивный терминал — отдельный долгоживущий SSH-канал внутри уже открытой сессии: воркер запрашивает псевдотерминал (`request_pty`) и запускает login shell или программу (`exec`). PTY не держит лок сессии, поэтому `ssh_exec`, мониторинг, SFTP и Docker продолжают работать на том же SSH-соединении.
+
+На одну SSH-сессию — один PTY. Ключ — `id` сессии (тот же, что в `ssh_connect` и `ssh_exec`). Несколько вкладок UI смотрят один и тот же терминал. У запроса `ssh_pty_open` свой уникальный `id`, а SSH-сессия передаётся в `payload.session_id`. Не переиспользуйте id сессии как id запроса: `open` остаётся в полёте всё время жизни терминала и столкнётся с другими запросами к этой сессии на том же IPC-канале.
+
+#### `ssh_pty_open`
+
+```json
+{
+  "id": "pty-1",
+  "action": "ssh_pty_open",
+  "payload": {
+    "session_id": "sess-1",
+    "term": "xterm-256color",
+    "cols": 120,
+    "rows": 40,
+    "command": "htop"
+  }
+}
+```
+
+| Поле           | Обязательно | Описание                                              |
+| -------------- | ----------- | ----------------------------------------------------- |
+| `session_id`   | да          | SSH-сессия, открытая через `ssh_connect`              |
+| `term`         | нет         | `TERM`. Пустое или отсутствующее — `xterm-256color`   |
+| `cols`, `rows` | нет         | Размер окна. По умолчанию 80×24, приводится к 1…10000 |
+| `command`      | нет         | Программа в PTY; без неё сервер запускает login shell |
+
+Запрос **остаётся в полёте всё время жизни терминала**. Пока он идёт, воркер шлёт промежуточные кадры `status: "progress"`; в `stdout` — готовый конверт терминального WebSocket `{"type", "ts", "data"}`:
+
+```json
+{"type": "started", "ts": 1729999999999, "data": {"channel": 3, "term": "xterm-256color", "cols": 120, "rows": 40}}
+{"type": "output", "ts": 1730000000000, "data": {"stream": "stdout", "data": "total 24\r\n"}}
+{"type": "closed", "ts": 1730000000123, "data": {"reason": "closed", "cause": "exited", "exit_code": 0, "signal": null, "message": null}}
+```
+
+- `started` — всегда первый кадр: терминал открыт и принимает ввод. `ssh_pty_input`/`ssh_pty_resize` шлите только после него (иначе PTY может ещё открываться).
+- `output.data.data` — корректный UTF-8. Многобайтный символ, разрезанный между SSH-пакетами, придерживается до следующего пакета; битые байты заменяются на `U+FFFD`.
+- `closed` — всегда последний progress-кадр. `cause`: `exited`, `closed`, `cancelled` или `connection_lost`. `reason` уже переведён в термины WS backend: `closed` или `worker_connection_lost`.
+- Вывод не теряется молча. Если потребитель медленнее сервера, SSH-канал применяет backpressure, и удалённый процесс ждёт.
+- После `closed` приходит финальный кадр `status: "ok"`, либо `status: "cancelled"`, если терминал остановили через `cancel`.
+
+#### Ввод, ресайз, сигнал, закрытие
+
+Эти действия используют **уникальный `id` запроса** и адресуют PTY через `payload.session_id`: запрос `ssh_pty_open` держит свой id всё время жизни терминала, переиспользовать его нельзя.
+
+```json
+{"id": "req-2", "action": "ssh_pty_input", "payload": {"session_id": "sess-1", "data": "ls -la\r"}}
+{"id": "req-3", "action": "ssh_pty_resize", "payload": {"session_id": "sess-1", "cols": 100, "rows": 30}}
+{"id": "req-4", "action": "ssh_pty_signal", "payload": {"session_id": "sess-1", "signal": "TERM"}}
+{"id": "req-5", "action": "ssh_pty_close", "payload": {"session_id": "sess-1"}}
+```
+
+| Действие         | Payload                      | Что делает                                                                                             |
+| ---------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `ssh_pty_input`  | `session_id`, `data`         | Сырой ввод терминала: символы, escape-последовательности, `"\u0003"` для Ctrl+C                        |
+| `ssh_pty_resize` | `session_id`, `cols`, `rows` | Шлёт серверу `window-change`                                                                           |
+| `ssh_pty_signal` | `session_id`, `signal`       | Шлёт сигнал: `INT`, `TERM`, `KILL`, `HUP`, `USR1` и т. п. Для Ctrl+C обычно лучше `input` с `"\u0003"` |
+| `ssh_pty_close`  | `session_id`                 | Шлёт EOF и закрывает канал; финальный `closed` всё равно придёт                                        |
+
+Все четыре отвечают `status: "ok"` с пустым payload, когда операция дошла до SSH-канала.
+
+#### Ошибки и жизненный цикл
+
+- Нет SSH-сессии с таким id: `status: "error"`, `stderr: "Session dont founded by key. Create session first!"`.
+- PTY уже открыт: `stderr: "PTY already open for session: <id>"`.
+- PTY ещё открывается: `stderr: "PTY is opening for session: <id>"`. Повторите ввод/ресайз/сигнал после завершения `open`.
+- PTY не найден: `stderr: "PTY not found for session: <id>"`.
+- Нет полей: `stderr: "Missing 'session_id' in payload"`, `Missing 'data' in payload`, `Missing or non-positive 'cols'/'rows' in payload`, `Missing 'signal' in payload`.
+- `cancel` с `target_id = <id сессии>` останавливает и PTY (в progress-кадре `closed` будет `cause: "cancelled"`).
+- `ssh_disconnect` и обрыв IPC отменяют PTY до закрытия SSH-сессии.
+- После `closed` PTY с тем же id сессии можно открыть заново.
 
 ## 6. Примеры на Python
 
@@ -730,6 +805,7 @@ SFTP-действия используют ту же SSH-сессию, что и
 - коды ошибок SFTP, `sftp_stat`, поля записей `list_dir`, единый статус `ok`;
 - перемещение папки (`sftp_move_dir`);
 - отмена действий: `cancel` с `target_id`, `status: "cancelled"`, `ssh_exec` — TERM → KILL через 3 с, SFTP-передачи обрываются сразу; IPC читается параллельно с выполнением действий (запись ответов под общим `Mutex`); при обрыве IPC все действия отменяются;
+- интерактивный PTY: `ssh_pty_open` стримит вывод терминала кадрами `status: "progress"`, `ssh_pty_input`, `ssh_pty_resize`, `ssh_pty_signal`, `ssh_pty_close`, один PTY на SSH-сессию, backpressure и UTF-8 на границах пакетов; отмена через `cancel`/`ssh_disconnect`;
 - Docker через SSH-туннель к `/var/run/docker.sock` (bollard, `direct-streamlocal@openssh.com`), действия `docker_*`, коды `docker_*`, живой лог через `docker_logs` с `follow`.
 
 **Не сделано:**

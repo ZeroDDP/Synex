@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use synex_core::docker;
 use synex_core::errors::{Result as SynexResult, SynexError};
+use synex_core::pty_ssh::{PtyCloseReason, PtyEvent, PtyOptions, PtySession};
 use synex_core::sftp::Sftp;
 use synex_core::ssh::SshSession;
 // use tokio::fs::OpenOptions;
@@ -23,6 +24,18 @@ type SharedWriter<T> = Arc<Mutex<WriteHalf<T>>>;
 // Токены отмены по идентификатору сессии: сессия обрабатывает одно действие за раз
 // (защищена своим Arc<Mutex<SshSession>>), поэтому на сессию всегда есть не больше одного активного токена.
 type CancelTokens = Arc<Mutex<HashMap<String, CancellationToken>>>;
+
+// Открытые интерактивные PTY этого IPC-подключения. Ключ — id SSH-сессии: у одной
+// сессии один терминал, несколько вкладок UI смотрят его же.
+// Opening нужен, чтобы два ssh_pty_open на одну сессию не открыли два канала и чтобы
+// cancel мог убрать терминал, пока он ещё открывается.
+#[derive(Clone)]
+enum PtyEntry {
+    Opening,
+    Open(Arc<PtySession>),
+}
+
+type PtySessions = Arc<Mutex<HashMap<String, PtyEntry>>>;
 
 // Действие над сессией, упакованное в задачу: сам код получает уже залоченную сессию.
 type SessionAction<'a> = Pin<Box<dyn Future<Output = SynexResult<ResponsePayload>> + Send + 'a>>;
@@ -58,6 +71,16 @@ struct RequestPayload {
     destination_path: Option<String>,
     // Для действия "cancel": id сессии, чью текущую операцию надо остановить.
     target_id: Option<String>,
+
+    // PTY. session_id нужен действиям ввода/ресайза/сигнала/закрытия: id такого
+    // запроса уникален, потому что ssh_pty_open остаётся в полёте всё время работы
+    // терминала и не может быть переиспользован.
+    session_id: Option<String>,
+    term: Option<String>,
+    cols: Option<u32>,
+    rows: Option<u32>,
+    data: Option<String>,
+    signal: Option<String>,
 
     // Docker
     all: Option<bool>,
@@ -195,6 +218,7 @@ where
     let sessions: Arc<Mutex<HashMap<String, Arc<Mutex<SshSession>>>>> =
         Arc::new(Mutex::new(HashMap::<String, Arc<Mutex<SshSession>>>::new()));
     let cancel_tokens: CancelTokens = Arc::new(Mutex::new(HashMap::new()));
+    let ptys: PtySessions = Arc::new(Mutex::new(HashMap::new()));
 
     // Чтение остаётся в этом цикле, запись расшарена на Arc<Mutex<..>>: долгие действия
     // (ssh_exec, SFTP-передачи) выполняются в своих задачах, не блокируя чтение следующего кадра
@@ -321,6 +345,272 @@ where
                         }
                     }
                 });
+            }
+            "ssh_pty_open" => {
+                info!("Обработка ssh_pty_open для id: {}", req.id);
+                // id запроса выбирает клиент (он должен быть уникальным), а сессию
+                // адресует payload.session_id. Переиспользовать id SSH-сессии для
+                // долгого progress-запроса нельзя: он уже занят ssh_exec и служебными
+                // запросами, и backend перепутает ответы в очереди одного id.
+                let session_id = match req.payload.session_id.clone() {
+                    Some(id) if !id.is_empty() => id,
+                    _ => {
+                        send_error(&writer, &req.id, "Missing 'session_id' in payload").await;
+                        continue;
+                    }
+                };
+                let session_arc = match get_session(&sessions, &session_id).await {
+                    Some(session) => session,
+                    None => {
+                        send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                        continue;
+                    }
+                };
+
+                {
+                    let mut map = ptys.lock().await;
+                    if map.contains_key(&session_id) {
+                        drop(map);
+                        send_error(
+                            &writer,
+                            &req.id,
+                            &format!("PTY already open for session: {}", session_id),
+                        )
+                        .await;
+                        continue;
+                    }
+                    // Занимаем сессию до открытия канала: два ssh_pty_open на одну
+                    // сессию не должны открыть два PTY.
+                    map.insert(session_id.clone(), PtyEntry::Opening);
+                }
+
+                let mut options = PtyOptions::default();
+                if let Some(term) = req.payload.term.clone() {
+                    options.term = term;
+                }
+                if let Some(command) = req.payload.command.clone() {
+                    if !command.trim().is_empty() {
+                        options.command = Some(command);
+                    }
+                }
+                if let Some(cols) = req.payload.cols {
+                    options.cols = cols;
+                }
+                if let Some(rows) = req.payload.rows {
+                    options.rows = rows;
+                }
+
+                let writer = writer.clone();
+                let ptys = ptys.clone();
+                let request_id = req.id.clone();
+                let pty_key = session_id;
+
+                // Открытие канала требует лок SSH-сессии: его может держать долгий
+                // ssh_exec. Поэтому открытие и чтение живут в отдельной задаче, а
+                // основной цикл IPC продолжает читать cancel и другие действия.
+                tokio::spawn(async move {
+                    let opened = {
+                        let sess = session_arc.lock().await;
+                        PtySession::open(&sess, options).await
+                    };
+
+                    let (pty, mut events) = match opened {
+                        Ok(pair) => pair,
+                        Err(err) => {
+                            error!("❌ Ошибка открытия PTY: {}", err);
+                            let still_opening = {
+                                let mut map = ptys.lock().await;
+                                let still = matches!(map.get(&pty_key), Some(PtyEntry::Opening));
+                                if still {
+                                    map.remove(&pty_key);
+                                }
+                                still
+                            };
+                            if still_opening {
+                                send_error(&writer, &request_id, &err.to_string()).await;
+                            } else {
+                                // cancel/ssh_disconnect уже убрали сессию, пока шло открытие.
+                                send_response(
+                                    &writer,
+                                    Response {
+                                        id: request_id,
+                                        status: "cancelled".to_string(),
+                                        payload: ok_payload(String::new()),
+                                    },
+                                )
+                                .await;
+                            }
+                            return;
+                        }
+                    };
+
+                    let pty = Arc::new(pty);
+                    let installed = {
+                        let mut map = ptys.lock().await;
+                        let was_opening = matches!(map.get(&pty_key), Some(PtyEntry::Opening));
+                        if was_opening {
+                            map.insert(pty_key.clone(), PtyEntry::Open(Arc::clone(&pty)));
+                        }
+                        was_opening
+                    };
+                    if !installed {
+                        // cancel или ssh_disconnect убрали сессию, пока открывался канал.
+                        let _ = pty.close().await;
+                        send_response(
+                            &writer,
+                            Response {
+                                id: request_id,
+                                status: "cancelled".to_string(),
+                                payload: ok_payload(String::new()),
+                            },
+                        )
+                        .await;
+                        return;
+                    }
+
+                    let mut cancelled = false;
+                    while let Some(event) = events.recv().await {
+                        if let PtyEvent::Closed { reason, .. } = &event {
+                            cancelled = *reason == PtyCloseReason::Cancelled;
+                        }
+                        let closed = matches!(&event, PtyEvent::Closed { .. });
+                        send_response(
+                            &writer,
+                            Response {
+                                id: request_id.clone(),
+                                status: "progress".to_string(),
+                                payload: ok_payload(event.to_ws_json()),
+                            },
+                        )
+                        .await;
+                        if closed {
+                            break;
+                        }
+                    }
+
+                    // Удаляем только свой PTY: новый на эту сессию не мог открыться,
+                    // пока этот лежал в map, но после удаления сессия снова свободна.
+                    let mut map = ptys.lock().await;
+                    if let Some(PtyEntry::Open(existing)) = map.get(&pty_key) {
+                        if Arc::ptr_eq(existing, &pty) {
+                            map.remove(&pty_key);
+                        }
+                    }
+                    drop(map);
+
+                    let status = if cancelled { "cancelled" } else { "ok" };
+                    send_response(
+                        &writer,
+                        Response {
+                            id: request_id,
+                            status: status.to_string(),
+                            payload: ok_payload(String::new()),
+                        },
+                    )
+                    .await;
+                });
+            }
+            "ssh_pty_input" => {
+                let Some((_, pty)) = get_pty(&ptys, &writer, &req).await else {
+                    continue;
+                };
+                let data = match req.payload.data.clone() {
+                    Some(data) => data,
+                    None => {
+                        send_error(&writer, &req.id, "Missing 'data' in payload").await;
+                        continue;
+                    }
+                };
+                match pty.write(data.as_bytes()).await {
+                    Ok(()) => {
+                        send_response(
+                            &writer,
+                            Response {
+                                id: req.id.clone(),
+                                status: "ok".to_string(),
+                                payload: ok_payload(String::new()),
+                            },
+                        )
+                        .await;
+                    }
+                    Err(err) => send_error(&writer, &req.id, &err.to_string()).await,
+                }
+            }
+            "ssh_pty_resize" => {
+                let Some((_, pty)) = get_pty(&ptys, &writer, &req).await else {
+                    continue;
+                };
+                let (cols, rows) = match (req.payload.cols, req.payload.rows) {
+                    (Some(cols), Some(rows)) if cols > 0 && rows > 0 => (cols, rows),
+                    _ => {
+                        send_error(
+                            &writer,
+                            &req.id,
+                            "Missing or non-positive 'cols'/'rows' in payload",
+                        )
+                        .await;
+                        continue;
+                    }
+                };
+                match pty.resize(cols, rows).await {
+                    Ok(()) => {
+                        send_response(
+                            &writer,
+                            Response {
+                                id: req.id.clone(),
+                                status: "ok".to_string(),
+                                payload: ok_payload(String::new()),
+                            },
+                        )
+                        .await;
+                    }
+                    Err(err) => send_error(&writer, &req.id, &err.to_string()).await,
+                }
+            }
+            "ssh_pty_signal" => {
+                let Some((_, pty)) = get_pty(&ptys, &writer, &req).await else {
+                    continue;
+                };
+                let signal = match req.payload.signal.clone() {
+                    Some(signal) if !signal.trim().is_empty() => signal,
+                    _ => {
+                        send_error(&writer, &req.id, "Missing 'signal' in payload").await;
+                        continue;
+                    }
+                };
+                match pty.signal_name(&signal).await {
+                    Ok(()) => {
+                        send_response(
+                            &writer,
+                            Response {
+                                id: req.id.clone(),
+                                status: "ok".to_string(),
+                                payload: ok_payload(String::new()),
+                            },
+                        )
+                        .await;
+                    }
+                    Err(err) => send_error(&writer, &req.id, &err.to_string()).await,
+                }
+            }
+            "ssh_pty_close" => {
+                let Some((_, pty)) = get_pty(&ptys, &writer, &req).await else {
+                    continue;
+                };
+                match pty.close().await {
+                    Ok(()) => {
+                        send_response(
+                            &writer,
+                            Response {
+                                id: req.id.clone(),
+                                status: "ok".to_string(),
+                                payload: ok_payload(String::new()),
+                            },
+                        )
+                        .await;
+                    }
+                    Err(err) => send_error(&writer, &req.id, &err.to_string()).await,
+                }
             }
             "ssh_connect" => {
                 info!("Обработка ssh_connect");
@@ -459,6 +749,12 @@ where
                 // Отменяем любую операцию, ещё идущую на этой сессии, до закрытия.
                 if let Some(token) = cancel_tokens.lock().await.remove(&req.id) {
                     token.cancel();
+                }
+                // PTY живёт отдельной задачей: останавливаем его до закрытия SSH-сессии.
+                // Если канал ещё открывается, запись уже убрана и задача сама его закроет.
+                match ptys.lock().await.remove(&req.id) {
+                    Some(PtyEntry::Open(pty)) => pty.cancel(),
+                    Some(PtyEntry::Opening) | None => {}
                 }
                 let removed = sessions.lock().await.remove(&req.id);
 
@@ -1131,8 +1427,9 @@ where
                 });
             }
             "cancel" => {
-                // Отмена текущей операции на сессии target_id (ssh_exec или SFTP-передача).
-                // Сама отменяемая операция ответит отдельно, своим исходным id, со status: "cancelled".
+                // Отмена текущей операции на сессии target_id: ssh_exec, SFTP-передача
+                // или открытый PTY. Сама отменяемая операция ответит отдельно, своим
+                // исходным id, со status: "cancelled" (у PTY — в progress-событии closed).
                 let target = match req.payload.target_id.clone() {
                     Some(target) => target,
                     None => {
@@ -1141,31 +1438,38 @@ where
                     }
                 };
                 let token = cancel_tokens.lock().await.get(&target).cloned();
-                match token {
-                    Some(token) => {
-                        token.cancel();
-                        send_response(
-                            &writer,
-                            Response {
-                                id: req.id,
-                                status: "ok".to_string(),
-                                payload: ResponsePayload {
-                                    stdout: format!("Cancel requested for {}", target),
-                                    stderr: String::new(),
-                                    exit_code: 0,
-                                },
+                // remove, а не get: PTY, который ещё открывается (Opening), тоже считается
+                // отменённым — задача увидит, что id убран, и закроет только что созданный канал.
+                let pty = ptys.lock().await.remove(&target);
+
+                if let Some(token) = token.as_ref() {
+                    token.cancel();
+                }
+                if let Some(PtyEntry::Open(pty)) = pty.as_ref() {
+                    pty.cancel();
+                }
+
+                if token.is_some() || pty.is_some() {
+                    send_response(
+                        &writer,
+                        Response {
+                            id: req.id,
+                            status: "ok".to_string(),
+                            payload: ResponsePayload {
+                                stdout: format!("Cancel requested for {}", target),
+                                stderr: String::new(),
+                                exit_code: 0,
                             },
-                        )
-                        .await;
-                    }
-                    None => {
-                        send_error(
-                            &writer,
-                            &req.id,
-                            &format!("No cancellable operation for id: {}", target),
-                        )
-                        .await;
-                    }
+                        },
+                    )
+                    .await;
+                } else {
+                    send_error(
+                        &writer,
+                        &req.id,
+                        &format!("No cancellable operation for id: {}", target),
+                    )
+                    .await;
                 }
             }
             _ => {
@@ -1183,7 +1487,17 @@ where
         info!("Обработка клиента завершена");
     }
 
-    // При закрытии IPC-подключения отменяем все его действия и закрываем все его сессии.
+    // При закрытии IPC-подключения отменяем все его действия, терминалы и закрываем сессии.
+    // PTY отменяем до сессий: он живёт отдельной задачей и должен успеть дошаться.
+    {
+        let mut map = ptys.lock().await;
+        for (id, entry) in map.drain() {
+            info!("Авто-закрытие PTY сессии {} после отключения Python", id);
+            if let PtyEntry::Open(pty) = entry {
+                pty.cancel();
+            }
+        }
+    }
     for (_, token) in cancel_tokens.lock().await.drain() {
         token.cancel();
     }
@@ -1206,6 +1520,46 @@ async fn send_error<T: AsyncWrite + Unpin>(writer: &SharedWriter<T>, id: &str, m
         },
     };
     send_response(writer, resp).await;
+}
+
+// Найти PTY по payload.session_id. Действия ввода/ресайза/сигнала/закрытия не могут
+// использовать свой id как ключ: он уникален для каждого запроса, а ssh_pty_open со
+// своим id остаётся в полёте всё время работы терминала.
+async fn get_pty<T: AsyncWrite + Unpin>(
+    ptys: &PtySessions,
+    writer: &SharedWriter<T>,
+    req: &Request,
+) -> Option<(String, Arc<PtySession>)> {
+    let target = match req.payload.session_id.clone() {
+        Some(id) if !id.is_empty() => id,
+        _ => {
+            send_error(writer, &req.id, "Missing 'session_id' in payload").await;
+            return None;
+        }
+    };
+
+    let pty = ptys.lock().await.get(&target).cloned();
+    match pty {
+        Some(PtyEntry::Open(pty)) => Some((target, pty)),
+        Some(PtyEntry::Opening) => {
+            send_error(
+                writer,
+                &req.id,
+                &format!("PTY is opening for session: {}", target),
+            )
+            .await;
+            None
+        }
+        None => {
+            send_error(
+                writer,
+                &req.id,
+                &format!("PTY not found for session: {}", target),
+            )
+            .await;
+            None
+        }
+    }
 }
 
 // Пишет под общим Mutex: основной цикл и спавленные задачи могут отвечать одновременно,
