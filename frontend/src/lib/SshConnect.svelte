@@ -18,7 +18,7 @@
   let selectedKeyFile = null;
   let selectedKeyPath = '';
   let keyFileInput;
-  let authMode = 'key';
+  let authMode = 'password';
   let search = '';
   let activeSessions = [];
   let savedConnections = [];
@@ -51,7 +51,8 @@
     username = '';
     password = '';
     passphrase = '';
-    keyInput = keys[0] ? savedKeyOption(keys[0]) : '';
+    authMode = 'password';
+    keyInput = '';
     selectedKeyFile = null;
     selectedKeyPath = '';
     requestError = '';
@@ -163,7 +164,6 @@
         throw new Error('Backend returned an invalid SSH key list.');
       }
       keys = savedKeys;
-      if (!keyInput && keys.length > 0) keyInput = savedKeyOption(keys[0]);
     } catch (error) {
       keysError = errorMessage(error);
     }
