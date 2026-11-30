@@ -33,6 +33,11 @@ import urllib.request
 import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from webview import Window
 
 APP_NAME = "Synex"
 DEFAULT_PORT = 8000
@@ -40,6 +45,7 @@ WINDOW_SIZE = (1360, 860)
 MIN_SIZE = (1024, 640)
 START_TIMEOUT = 30.0
 ENV_FILE = "synex.env"
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 ENV_TEMPLATE = """\
 # Настройки Synex. Каждая описана в backend/.env.example в репозитории
 # (https://github.com/ZeroDDP/Synex). Переменные окружения важнее этого файла.
@@ -150,15 +156,22 @@ def running_synex(url: str) -> bool:
             data = json.loads(response.read().decode("utf-8"))
     except (OSError, ValueError, urllib.error.URLError):
         return False
-    return isinstance(data, dict) and data.get("status") == "ok"
+    return (
+        isinstance(data, dict)
+        and data.get("status") == "ok"
+        and isinstance(data.get("plugins"), list)
+        and isinstance(data.get("worker"), dict)
+    )
 
 
 def port_busy(host: str, port: int) -> bool:
     import socket  # noqa: PLC0415
 
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.settimeout(0.5)
-        return probe.connect_ex((host, port)) == 0
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
 
 
 class Backend:
@@ -193,6 +206,42 @@ class Backend:
         self.thread.join(timeout)
 
 
+class DesktopApi:
+    """The native file picker for Synex's local UI."""
+
+    def __init__(self, url: str, open_dialog: int) -> None:
+        self._origin = self._http_origin(url)
+        self._open_dialog = open_dialog
+        self._window: Window | None = None
+        self._dialog_lock = threading.Lock()
+
+    @staticmethod
+    def _http_origin(url: str) -> tuple[str, str, int] | None:
+        try:
+            parts = urlsplit(url)
+            if parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS:
+                return parts.scheme, parts.hostname, parts.port or 80
+        except ValueError:
+            pass
+        return None
+
+    def choose_ssh_key(self) -> str | None:
+        """Return the selected absolute path, or None when no file was chosen."""
+        window = self._window
+        if window is None or self._origin is None or not self._dialog_lock.acquire(False):
+            return None
+        try:
+            if self._http_origin(window.get_current_url() or "") != self._origin:
+                return None
+            selected = window.create_file_dialog(self._open_dialog, allow_multiple=False)
+            if not selected or self._http_origin(window.get_current_url() or "") != self._origin:
+                return None
+            path = selected[0]
+            return path if Path(path).is_absolute() else None
+        finally:
+            self._dialog_lock.release()
+
+
 def open_window(url: str, title: str, *, prefer_browser: bool) -> bool:
     """Окно приложения (pywebview). False: окна нет (не установлен pywebview или нет
     графической среды), UI открыт в браузере. Возвращается, когда окно закрыли."""
@@ -203,9 +252,19 @@ def open_window(url: str, title: str, *, prefer_browser: bool) -> bool:
             webview = None
         if webview is not None:
             try:
-                webview.create_window(
-                    title, url, width=WINDOW_SIZE[0], height=WINDOW_SIZE[1], min_size=MIN_SIZE
+                bridge = (
+                    DesktopApi(url, webview.OPEN_DIALOG) if DesktopApi._http_origin(url) else None
                 )
+                window = webview.create_window(
+                    title,
+                    url,
+                    width=WINDOW_SIZE[0],
+                    height=WINDOW_SIZE[1],
+                    min_size=MIN_SIZE,
+                    js_api=bridge,
+                )
+                if bridge is not None:
+                    bridge._window = window
                 webview.start()
                 return True
             except Exception as e:  # нет WebView2, GTK, дисплея: браузер
@@ -240,7 +299,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--headless", action="store_true", help="backend only, no window (for tests)"
     )
     parser.add_argument("--version", action="store_true")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if not 0 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535 (0 uses the configured port)")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -249,13 +311,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.version:
         print(f"{APP_NAME} {where.version}")
         return 0
-    port = args.port or DEFAULT_PORT
+    if args.port:
+        os.environ["PORT"] = str(args.port)
     folder = _user_data_dir_early()
     redirect_output(folder)
-    env_file = prepare_environment(where, port)
+    env_file = prepare_environment(where, DEFAULT_PORT)
     host = os.environ["HOST"]
     port = int(os.environ["PORT"])
-    url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}"
+    client_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+    url_host = f"[{client_host}]" if ":" in client_host else client_host
+    url = f"http://{url_host}:{port}"
     title = f"{APP_NAME} {where.version}"
     print(f"{title}: data {folder}, settings {env_file}, UI {where.ui}", flush=True)
 
@@ -264,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.headless:
             open_window(url, title, prefer_browser=args.browser)
         return 0
-    if port_busy("127.0.0.1", port):
+    if port_busy(client_host, port):
         message = f"Port {port} is taken by another program. Close it or set PORT in {env_file}"
         print(message, file=sys.stderr, flush=True)
         if not args.headless:
