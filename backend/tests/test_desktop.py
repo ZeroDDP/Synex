@@ -114,6 +114,26 @@ def test_browser_mode_skips_the_native_window(monkeypatch):
     webview.create_window.assert_not_called()
 
 
+def test_port_argument_overrides_desktop_settings(clean_env: Path, monkeypatch):
+    clean_env.mkdir()
+    (clean_env / desktop.ENV_FILE).write_text("PORT=9001\nHOST=::1\n", encoding="utf-8")
+    monkeypatch.setenv("PORT", "9002")
+    running = Mock(return_value=True)
+    monkeypatch.setattr(desktop, "running_synex", running)
+
+    assert desktop.main(["--port", "9003", "--headless"]) == 0
+    running.assert_called_once_with("http://[::1]:9003")
+
+
+def test_desktop_does_not_reuse_an_unrelated_service(monkeypatch):
+    response = SimpleNamespace(read=lambda: b'{"status": "ok"}')
+    request = Mock()
+    request.return_value.__enter__ = Mock(return_value=response)
+    request.return_value.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr(desktop.urllib.request, "urlopen", request)
+    assert desktop.running_synex("http://127.0.0.1:8000") is False
+
+
 async def test_backend_serves_the_built_ui(monkeypatch, tmp_path: Path):
     ui = tmp_path / "dist"
     (ui / "assets").mkdir(parents=True)

@@ -156,15 +156,22 @@ def running_synex(url: str) -> bool:
             data = json.loads(response.read().decode("utf-8"))
     except (OSError, ValueError, urllib.error.URLError):
         return False
-    return isinstance(data, dict) and data.get("status") == "ok"
+    return (
+        isinstance(data, dict)
+        and data.get("status") == "ok"
+        and isinstance(data.get("plugins"), list)
+        and isinstance(data.get("worker"), dict)
+    )
 
 
 def port_busy(host: str, port: int) -> bool:
     import socket  # noqa: PLC0415
 
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.settimeout(0.5)
-        return probe.connect_ex((host, port)) == 0
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
 
 
 class Backend:
@@ -292,7 +299,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--headless", action="store_true", help="backend only, no window (for tests)"
     )
     parser.add_argument("--version", action="store_true")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if not 0 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535 (0 uses the configured port)")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -301,13 +311,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.version:
         print(f"{APP_NAME} {where.version}")
         return 0
-    port = args.port or DEFAULT_PORT
+    if args.port:
+        os.environ["PORT"] = str(args.port)
     folder = _user_data_dir_early()
     redirect_output(folder)
-    env_file = prepare_environment(where, port)
+    env_file = prepare_environment(where, DEFAULT_PORT)
     host = os.environ["HOST"]
     port = int(os.environ["PORT"])
-    url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}"
+    client_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+    url_host = f"[{client_host}]" if ":" in client_host else client_host
+    url = f"http://{url_host}:{port}"
     title = f"{APP_NAME} {where.version}"
     print(f"{title}: data {folder}, settings {env_file}, UI {where.ui}", flush=True)
 
@@ -316,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.headless:
             open_window(url, title, prefer_browser=args.browser)
         return 0
-    if port_busy("127.0.0.1", port):
+    if port_busy(client_host, port):
         message = f"Port {port} is taken by another program. Close it or set PORT in {env_file}"
         print(message, file=sys.stderr, flush=True)
         if not args.headless:
