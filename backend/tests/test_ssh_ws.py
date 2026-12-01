@@ -279,3 +279,60 @@ async def test_slow_client_is_closed_instead_of_losing_output(monkeypatch):
 
 class FakeSession:
     id = "s"
+
+
+async def test_pty_stream_controls_and_socket_cleanup(fake_term, connect_body, monkeypatch):
+    from app.worker.client import WorkerClient
+
+    closed = asyncio.Event()
+    calls = []
+    original_request = WorkerClient.request
+
+    async def stream(self, action, payload, *, request_id):
+        assert action == "ssh_pty_open"
+        assert request_id != payload["session_id"]
+        calls.append((action, payload))
+        yield {"stdout": json.dumps({"type": "started", "data": {"cols": payload["cols"]}})}
+        await closed.wait()
+        yield {"stdout": json.dumps({"type": "closed", "data": {"cause": "closed"}})}
+
+    async def request(self, action, payload=None, **options):
+        if action == "cancel" and calls and payload == {"target_id": calls[0][1]["session_id"]}:
+            calls.append((action, payload))
+            closed.set()
+            return {}
+        if action.startswith("ssh_pty_"):
+            calls.append((action, payload))
+            return {}
+        return await original_request(self, action, payload, **options)
+
+    monkeypatch.setattr(WorkerClient, "progress", stream)
+    monkeypatch.setattr(WorkerClient, "request", request)
+    session_id = await open_session(fake_term, connect_body)
+    url = f"{fake_term.base}/api/ssh/sessions/{session_id}/pty?cols=120"
+
+    async with connect(url) as ws:
+        assert (await recv_json(ws))["data"]["cols"] == 120
+        async with connect(url) as duplicate:
+            assert (await recv_json(duplicate))["data"]["error"] == "ssh_pty_busy"
+        await send_json(ws, "resize", {"cols": 0, "rows": 40})
+        assert (await recv_json(ws))["data"]["error"] == "bad_message"
+        await send_json(ws, "resize", {"cols": 100, "rows": 40})
+        await send_json(ws, "input", {"data": "\x03"})
+        await send_json(ws, "close")
+        assert (await recv_json(ws))["type"] == "closed"
+        await ws.wait_closed()
+
+    assert [action for action, _ in calls] == [
+        "ssh_pty_open",
+        "ssh_pty_resize",
+        "ssh_pty_input",
+        "cancel",
+    ]
+    companion_id = calls[0][1]["session_id"]
+    assert session_id != companion_id
+    assert all(payload["session_id"] == companion_id for _, payload in calls[:-1])
+    assert calls[-1][1] == {"target_id": companion_id}
+    assert calls[2][1]["data"] == "\x03"
+    assert not fake_term.manager.get(session_id).pty_attached
+    assert not fake_term.manager.companions(session_id)

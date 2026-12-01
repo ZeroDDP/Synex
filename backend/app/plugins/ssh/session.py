@@ -94,6 +94,7 @@ class SSHSession:
     waiting: int = 0  # команды в очереди за ней
     closed: bool = False
     close_reason: str | None = None
+    pty_attached: bool = False
     subscribers: set[Subscriber] = field(default_factory=set)
     # Как подключались (ConnectParams и KeyStore): нужны, чтобы открыть к тому же
     # серверу служебную сессию (передача файлов). Только в памяти, наружу не отдаются.

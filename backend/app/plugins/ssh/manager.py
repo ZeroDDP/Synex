@@ -792,11 +792,11 @@ class SSHSessionManager:
         )
         # Тот же ключ, с которым подключилась основная сессия: служебная идёт к тому же
         # серверу, и его ключ уже проверен
-        fingerprint = parent.host_key["fingerprint"] if parent.host_key else None
-        if fingerprint is None:
-            params = parent.connect_params
-            fingerprint = await get_known_hosts().fingerprint(params.host, params.port)
         try:
+            fingerprint = parent.host_key["fingerprint"] if parent.host_key else None
+            if fingerprint is None:
+                params = parent.connect_params
+                fingerprint = await get_known_hosts().fingerprint(params.host, params.port)
             await self._connect_in_worker(
                 channel, companion.id, parent.connect_params, parent.keys, fingerprint=fingerprint
             )
