@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator, Iterator
 
 import pytest
@@ -16,7 +17,7 @@ import pytest
 from app.core.app import create_app
 from app.core.config import settings
 from tests import real_worker as rw
-from tests.integration.sshd import LocalSSHD, SSHTarget, external_target, find_sshd
+from tests.integration.sshd import LocalSSHD, SSHTarget, external_target
 from tests.integration.ui import UI, UI_ORIGIN
 from tests.ssh_helpers import serve
 
@@ -26,6 +27,8 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         if "/integration/" in item.nodeid.replace("\\", "/"):
             item.add_marker(pytest.mark.integration)
             if not rw.AVAILABLE:
+                if os.environ.get("SYNEX_TEST_REQUIRE_PTY") == "1":
+                    raise pytest.UsageError(rw.SKIP_REASON)
                 item.add_marker(pytest.mark.skip(reason=rw.SKIP_REASON))
 
 
@@ -35,15 +38,17 @@ def ssh_target(tmp_path_factory) -> Iterator[SSHTarget]:
     if external is not None:
         yield external
         return
-    if find_sshd() is None:
-        pytest.skip("no SSH server: set SYNEX_TEST_SSH_* or install openssh-server")
     sshd = LocalSSHD(tmp_path_factory.mktemp("sshd"))
     try:
-        target = sshd.start()
-    except (RuntimeError, OSError) as e:
-        pytest.skip(f"cannot start a local sshd: {e}")
-    yield target
-    sshd.stop()
+        try:
+            target = sshd.start()
+        except (RuntimeError, OSError) as e:
+            if os.environ.get("SYNEX_TEST_REQUIRE_PTY") == "1":
+                pytest.fail(f"PTY acceptance requires a running SSH server: {e}")
+            pytest.skip(f"cannot start a local sshd: {e}")
+        yield target
+    finally:
+        sshd.stop()
 
 
 @pytest.fixture
