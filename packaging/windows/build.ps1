@@ -17,7 +17,7 @@ if ($FromCore) {
     Write-Host '==> Worker: cargo build --release in core\'
     Push-Location (Join-Path $Root 'core')
     try {
-        cargo build --release -p synex_worker
+        cargo build --locked --release -p synex_worker
         if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
     } finally { Pop-Location }
     $Worker = Join-Path $Root 'core\target\release\synex_worker.exe'

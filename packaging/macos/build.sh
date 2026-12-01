@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Берёт готовый воркер Core для процессора этого Mac.
+# Берёт готовый воркер Core или собирает его для процессора этого Mac.
 #
-#   bash packaging/macos/build.sh [параметры build.py]
+#   bash packaging/macos/build.sh [--from-core] [параметры build.py]
 #
 # Результат: ZIP с ad-hoc подписанным Synex.app в packaging/dist.
 set -euo pipefail
@@ -12,7 +12,14 @@ case "$(uname -m)" in
     x86_64) worker_name=synex_worker_x84_64-apple-darwin ;;
     *) echo "Unsupported macOS architecture" >&2; exit 1 ;;
 esac
-WORKER="$ROOT/backend/app/core/target/release/$worker_name"
+if [[ "${1:-}" == "--from-core" ]]; then
+    shift
+    echo "==> Worker: cargo build --release in core/"
+    (cd "$ROOT/core" && cargo build --locked --release -p synex_worker)
+    WORKER="$ROOT/core/target/release/synex_worker"
+else
+    WORKER="$ROOT/backend/app/core/target/release/$worker_name"
+fi
 
 cd "$ROOT"
 if [[ "$(uname -m)" == "x86_64" ]]; then
