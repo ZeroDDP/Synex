@@ -10,13 +10,11 @@ Synex поставляется как desktop-приложение: одна п�
 |---|---|---|---|
 | Windows x64 | [`windows/build.ps1`](windows/build.ps1) | `synex_worker_windows.exe` из репозитория (`-FromCore` собирает его из `core\`) | `Synex-<v>-windows-x64.zip`, `Synex-<v>-windows-x64-setup.exe` (с Inno Setup 6) |
 | Linux x86_64 | [`linux/build.sh`](linux/build.sh) | `synex_worker_linux` из репозитория (`--from-core` собирает его; на arm64 всегда так) | `Synex-<v>-linux-x64.tar.gz` |
-| macOS | [`macos/build.sh`](macos/build.sh) | готовый воркер под этот Mac (Apple Silicon или Intel) | `Synex-<v>-macos-<арх>.zip` с `Synex.app` |
+| macOS | [`macos/build.sh`](macos/build.sh) | воркер под этот Mac (`--from-core` собирает его из исходников) | `Synex-<v>-macos-<арх>.zip` с `Synex.app` |
 
 Версия берётся из [`VERSION`](../VERSION). Рядом с архивами — `SHA256SUMS.txt`.
 
-Воркер из репозитория собран на Ubuntu 24.04 и требует glibc 2.38 или новее. Workflow
-выпуска собирает воркер для Linux из `core/` на Ubuntu 22.04, поэтому опубликованная
-сборка для Linux запускается и на Ubuntu 22.04, и на Debian 12.
+Релизный workflow собирает все воркеры из `core/` того же тега. Для Linux используется Ubuntu 22.04, чтобы сохранить совместимость с её glibc. Старый Linux-воркер в репозитории требует glibc 2.38 или новее. Для локальной сборки с PTY используйте флаг сборки из исходников на любой ОС.
 
 ## Что нужно
 
@@ -52,7 +50,7 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -FromCore  
 ```bash
 bash packaging/linux/build.sh               # Linux: воркер из репозитория
 bash packaging/linux/build.sh --from-core   # Linux: воркер собирается из core/
-bash packaging/macos/build.sh               # macOS: готовый воркер для архитектуры Mac
+bash packaging/macos/build.sh --from-core   # macOS: воркер собирается под архитектуру Mac
 ```
 
 В PowerShell 7 можно и `pwsh packaging\windows\build.ps1`. `-NoInstaller` пропускает

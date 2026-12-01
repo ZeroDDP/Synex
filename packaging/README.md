@@ -10,13 +10,13 @@ runs the shared steps in [`build.py`](build.py).
 |---|---|---|---|
 | Windows x64 | [`windows/build.ps1`](windows/build.ps1) | `synex_worker_windows.exe` from the repo (`-FromCore` builds it from `core\`) | `Synex-<v>-windows-x64.zip`, `Synex-<v>-windows-x64-setup.exe` (with Inno Setup 6) |
 | Linux x86_64 | [`linux/build.sh`](linux/build.sh) | `synex_worker_linux` from the repo (`--from-core` builds it; arm64 always does) | `Synex-<v>-linux-x64.tar.gz` |
-| macOS | [`macos/build.sh`](macos/build.sh) | bundled worker for this Mac (Apple Silicon or Intel) | `Synex-<v>-macos-<arch>.zip` with `Synex.app` |
+| macOS | [`macos/build.sh`](macos/build.sh) | worker for this Mac (use `--from-core` to build it) | `Synex-<v>-macos-<arch>.zip` with `Synex.app` |
 
 The version comes from [`VERSION`](../VERSION). Next to the archives: `SHA256SUMS.txt`.
 
-The worker in the repo is built on Ubuntu 24.04 and needs glibc 2.38 or newer. The release
-workflow builds the Linux worker from `core/` on Ubuntu 22.04, so the published Linux build
-also runs on Ubuntu 22.04 and Debian 12.
+The release workflow builds every worker from the tagged `core/` source. Linux uses
+Ubuntu 22.04 for its glibc baseline. The older Linux worker in the repository needs glibc
+2.38 or newer. Use the source build flag on every OS for a local PTY-enabled build.
 
 ## What you need
 
@@ -52,7 +52,7 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1 -FromCore  
 ```bash
 bash packaging/linux/build.sh               # Linux: worker from the repo
 bash packaging/linux/build.sh --from-core   # Linux: worker built from core/
-bash packaging/macos/build.sh               # macOS: bundled worker for the host CPU
+bash packaging/macos/build.sh --from-core   # macOS: worker built for the host CPU
 ```
 
 With PowerShell 7 `pwsh packaging\windows\build.ps1` works too. `-NoInstaller` skips the

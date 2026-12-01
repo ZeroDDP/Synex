@@ -13,16 +13,12 @@ SSH terminal, live monitoring, Docker, SFTP and git deploys in a single desktop 
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20·%20Linux%20·%20macOS-lightgrey)
 
 <p align="center">
-  <a href="https://github.com/ZeroDDP/Synex/releases/tag/v0.6.0">
-    <img src="https://img.shields.io/badge/Download_Synex-v0.6.0_Pre--release-D35400?style=for-the-badge&logo=github&logoColor=white" alt="Download Synex v0.6.0 pre-release">
+  <a href="https://github.com/ZeroDDP/Synex/releases">
+    <img src="https://img.shields.io/github/v/release/ZeroDDP/Synex?include_prereleases&amp;sort=semver&amp;label=Download_Synex&amp;color=D35400&amp;style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Synex">
   </a>
   <br>
   <sub>Windows · Linux · macOS</sub>
 </p>
-
-<!-- TODO(release): бейдж последнего релиза, когда появится первый тег
-![Release](https://img.shields.io/github/v/release/ZeroDDP/Synex?include_prereleases)
--->
 
 <!-- TODO(screenshots): главный скриншот или GIF (10–15 с: подключение → живые графики), до 5 МБ
 <img src="docs/screenshots/hero.gif" alt="Synex: connecting to a server and watching live metrics" width="100%">
@@ -94,7 +90,7 @@ flowchart LR
 
 | Plugin | Version | Needs | API |
 |---|---|---|---|
-| `ssh` | 0.6.0 | — | `/api/ssh` — sessions, commands, terminal WebSocket with Ctrl+C, history and completion, trusted server keys |
+| `ssh` | 0.6.0 | — | `/api/ssh` — sessions, commands, command WebSocket with Ctrl+C, history and completion, and interactive PTY WebSocket, trusted server keys |
 | `keys` | 0.1.0 | — | `/api/keys` — encrypted SSH key vault |
 | `connections` | 0.1.0 | `ssh` | `/api/connections` — saved servers |
 | `monitor` | 0.2.0 | `ssh` | `/api/monitor` and the `metrics` stream in `/ws` |
@@ -248,14 +244,15 @@ into `main` with green checks. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <!-- TODO(release): ссылка на CHANGELOG или страницу релизов после v1.0.0-rc1 -->
 
-### Team status for 0.6.0
+### Team status for 0.6.5
 
 | Team | Implemented | Open |
 |---|---|---|
-| Backend | SSH, SFTP, Git and Docker APIs; native key path picker in pywebview; external plugin IPC and REST/WS with a test host | Desktop and upgrade acceptance tests; verification with the real plugin host; PTY and SSH streaming adapters after Core support |
-| Core | Windows, Linux and macOS workers; Docker Engine over SSH, SFTP, cancellation and Docker follow | PTY and SSH streaming over IPC, `synex_plugin_host`, SFTP channel reuse and cheaper link metadata, preserving UTF-8 across Docker chunks |
-| Frontend | Terminal and Files; Docker screen with actions, stats and recent logs; SSH recovery, session closure and profile deletion | Wire Browse to `choose_ssh_key`; add Docker log following, the Git screen and plugin installation UI; add PTY controls once Core supports them |
-| Release | Windows x64, Linux x64, Intel Mac and Apple Silicon builds with CI startup and memory checks; GTK/WebKitGTK window on Linux | Test the native picker on Windows and macOS. Apple Developer ID signing and notarization. |
+| Backend | SSH, SFTP, Git and Docker APIs, native SSH key picker, external plugin API with a test host, interactive SSH PTY WebSocket with input, resize and cleanup | End-to-end PTY acceptance with the UI, streaming for system and file logs, real plugin-host verification |
+| Core | Interactive PTY actions and event streaming ([#75](https://github.com/ZeroDDP/Synex/pull/75)), Docker Engine over SSH, SFTP and worker-side cancellation | Streaming for regular SSH commands, `synex_plugin_host`, SFTP channel reuse and cheaper link metadata, UTF-8 across Docker log chunks, musl build |
+| Frontend | Separate SSH profiles by host, port and username, fewer duplicate selectors in Docker and Files, updated Dashboard server cards ([#74](https://github.com/ZeroDDP/Synex/pull/74)) | Connect xterm to the PTY WebSocket and Browse to `choose_ssh_key`. Add live Docker logs, a Git screen and external plugin installation |
+| Design | Dashboard visual changes are included in [#74](https://github.com/ZeroDDP/Synex/pull/74) | Review PTY states and controls, the plugin permission and installation flow, and empty and error states across platforms |
+| Release | Configured all four jobs to build the Rust worker from the same commit, with startup, UI and memory checks in the release workflow | Confirm the 0.6.5 matrix, verify Windows and macOS native dialogs and upgrades with existing data, add Developer ID signing and notarization |
 
 ## Team status for 0.4.0
 
