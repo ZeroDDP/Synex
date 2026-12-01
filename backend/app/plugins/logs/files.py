@@ -50,7 +50,8 @@ size=$1 inode=$2
 
 def list_command(directory: str) -> str:
     """Файлы папки и её подпапок первого уровня: r или -, размер, mtime (сек), путь."""
-    return f"""\
+    # zsh aborts on unmatched globs, including when only the first level has logs.
+    script = f"""\
 d={shlex.quote(directory)}
 if [ ! -d "$d" ]; then echo "{HEADER} missing"; exit 0; fi
 echo "{HEADER} ok"
@@ -61,6 +62,7 @@ for f in "$d"/* "$d"/*/*; do
   s=$(stat -L -c "%s %Y" -- "$f" 2>/dev/null || stat -L -f "%z %m" -- "$f" 2>/dev/null)
   printf '%s\\t%s\\t%s\\n' "$r" "$s" "$f"
 done"""
+    return f"sh -c {shlex.quote(script)}"
 
 
 def tail_command(path: str, window: int) -> str:

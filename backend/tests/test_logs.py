@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import shutil
+import subprocess
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -68,6 +69,21 @@ async def rig(tmp_path: Path, missing_socket_path) -> AsyncIterator[tuple[Plugin
 
 
 # ------------------------------------------------------------------ parsing
+
+
+@pytest.mark.skipif(shutil.which("zsh") is None, reason="needs zsh")
+def test_log_listing_with_no_matching_subdirectory_in_zsh(tmp_path):
+    log = tmp_path / "app.log"
+    log.write_text("test log\n")
+    result = subprocess.run(
+        ["zsh", "-f", "-c", logfiles.list_command(str(tmp_path))],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    status, files = logfiles.parse_list(result.stdout)
+    assert status == "ok"
+    assert [file.path for file in files] == [str(log)]
 
 
 def test_journal_entries_are_parsed_from_json_lines():

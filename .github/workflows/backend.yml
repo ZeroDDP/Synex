@@ -91,5 +91,7 @@ jobs:
         run: cargo build --release --locked
         working-directory: core
       - name: Integration tests, worker built from core/
-        # Сборка свежее бинарника из репозитория, бэкенд выберет её сам
         run: uv run pytest -m integration -ra
+        env:
+          RUST_EXECUTABLE_PATH_UNIX: ${{ github.workspace }}/core/target/release/synex_worker
+          SYNEX_TEST_REQUIRE_PTY: "1"

@@ -9,6 +9,7 @@ from pydantic import SecretStr
 from app.api.deps import Keys
 from app.plugins.ssh.known_hosts import KnownHost, get_known_hosts
 from app.plugins.ssh.manager import ConnectParams, ExecResult, SSHSessionManager, ssh_manager
+from app.plugins.ssh.pty import serve_pty_socket
 from app.plugins.ssh.schemas import (
     SESSION_ID_PATTERN,
     KnownHostChange,
@@ -249,6 +250,17 @@ async def session_websocket(
 ) -> None:
     """Терминал сессии: живой вывод, команды из UI. Протокол в app/plugins/ssh/ws.py."""
     await serve_session_socket(websocket, manager, session_id, since)
+
+
+@router.websocket("/sessions/{session_id}/pty")
+async def session_pty(
+    websocket: WebSocket,
+    session_id: SessionId,
+    manager: Manager,
+    cols: Annotated[int, Query(ge=1, le=1000)] = 80,
+    rows: Annotated[int, Query(ge=1, le=1000)] = 24,
+) -> None:
+    await serve_pty_socket(websocket, manager, session_id, cols, rows)
 
 
 # ----------------------------------------- одна «текущая» сессия (этап 1)
