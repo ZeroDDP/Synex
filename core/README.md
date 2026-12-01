@@ -96,7 +96,7 @@ Request {
 }
 ```
 
-Common `payload` fields used by actions: `command`, `connection`, `remote_path`, `local_path`, `destination_path`, `target_id` (for `cancel` only). Action-specific fields are described in section 5 and section 8.
+Common `payload` fields used by actions: `command`, `connection`, `remote_path`, `local_path`, `destination_path`, `session_id` (PTY), `target_id` (for `cancel` only). Action-specific fields are described in section 5 and section 8.
 
 ### 4.4. Response schema (Rust → Python)
 
@@ -348,11 +348,11 @@ If the metrics cannot be parsed, `stdout` contains JSON with `"ok": false` and `
 
 - Success: `status: "ok"`, `stdout: "Disconnected id: sess-1"`.
 - No such session: `status: "error"`, `stderr: "Session not found"`.
-- If `ssh_exec` or an SFTP transfer is still running on the session, it is cancelled first (like `cancel`), and closing waits for it to finish.
+- If `ssh_exec`, an SFTP transfer or an open PTY is still running on the session, it is cancelled first (like `cancel`), and closing waits for it to finish.
 
 ### 5.5. `cancel` — stop the current operation
 
-Stops the action currently running on a session: `ssh_exec`, `sftp_upload_file` or `sftp_download_file`. There is nothing else to cancel — all other actions are short and never sit in a cancellable state.
+Stops the action currently running on a session: `ssh_exec`, `sftp_upload_file`, `sftp_download_file` or `ssh_pty_open`. There is nothing else to cancel — all other actions are short and never sit in a cancellable state.
 
 **Request:**
 
@@ -401,10 +401,85 @@ What cancellation actually does:
 | ----------------------------------------- | ----------------------------------------------------------------------------------- |
 | `ssh_exec`                                | `TERM` is sent to the remote process, `KILL` 3 seconds later. `exit_code: 143`      |
 | `sftp_upload_file` / `sftp_download_file` | Copying stops immediately and the files are closed. The partial file is not deleted |
+| `ssh_pty_open`                            | The PTY channel is closed; subscribers get `closed` with `cause: "cancelled"`       |
 
 Ordering matters: if cancellation arrives before the command starts (while it waits for the session), the command is not started at all. The worker reads IPC separately from actions, so `cancel` is received while a command or transfer is still running.
 
-When the IPC connection is closed (the client disconnected), the worker cancels all actions of that connection and closes its sessions.
+When the IPC connection is closed (the client disconnected), the worker cancels all actions of that connection, closes its PTYs and closes its sessions.
+
+### 5.6. PTY — interactive terminal
+
+An interactive terminal is a separate long-lived SSH channel inside an existing session: the worker requests a pseudo-terminal (`request_pty`) and starts a login shell or a command (`exec`). The PTY does not hold the session lock, so `ssh_exec`, monitoring, SFTP and Docker keep working on the same SSH connection.
+
+There is one PTY per SSH session. Its key is the session `id` (the same id used by `ssh_connect` and `ssh_exec`). Several UI tabs watch the same terminal. The `ssh_pty_open` request has its own unique `id`; the SSH session is passed in `payload.session_id`. Do not reuse the session id as the request id: the open request stays in flight for the whole terminal lifetime and would collide with other requests for that session on the same IPC channel.
+
+#### `ssh_pty_open`
+
+```json
+{
+  "id": "pty-1",
+  "action": "ssh_pty_open",
+  "payload": {
+    "session_id": "sess-1",
+    "term": "xterm-256color",
+    "cols": 120,
+    "rows": 40,
+    "command": "htop"
+  }
+}
+```
+
+| Field          | Required | Description                                                           |
+| -------------- | -------- | --------------------------------------------------------------------- |
+| `session_id`   | yes      | SSH session opened by `ssh_connect`                                   |
+| `term`         | no       | `TERM`. Empty or missing means `xterm-256color`                       |
+| `cols`, `rows` | no       | Window size. Default 80×24, clamped to 1…10000                        |
+| `command`      | no       | Program to run in the PTY; without it the server starts a login shell |
+
+The request **stays in flight for the whole life of the terminal**. While it runs, the worker sends intermediate frames with `status: "progress"`; `stdout` is a ready-made terminal WebSocket envelope `{"type", "ts", "data"}`:
+
+```json
+{"type": "started", "ts": 1729999999999, "data": {"channel": 3, "term": "xterm-256color", "cols": 120, "rows": 40}}
+{"type": "output", "ts": 1730000000000, "data": {"stream": "stdout", "data": "total 24\r\n"}}
+{"type": "closed", "ts": 1730000000123, "data": {"reason": "closed", "cause": "exited", "exit_code": 0, "signal": null, "message": null}}
+```
+
+- `started` is always the first frame: the terminal is open and accepts input. Send `ssh_pty_input`/`ssh_pty_resize` only after it (otherwise the PTY may still be opening).
+- `output.data.data` is valid UTF-8. A multi-byte character split between SSH packets is held until the next packet; invalid bytes become `U+FFFD`.
+- `closed` is always the last progress frame. `cause` is `exited`, `closed`, `cancelled` or `connection_lost`. `reason` is already mapped to the backend terminal WebSocket: `closed` or `worker_connection_lost`.
+- Output is never dropped silently. If the consumer is slower than the server, the SSH channel applies backpressure and the remote process waits.
+- After `closed`, the final frame is `status: "ok"`, or `status: "cancelled"` when the terminal was stopped with `cancel`.
+
+#### Input, resize, signal, close
+
+These actions use a **unique request `id`** and target the PTY by `payload.session_id`, because the `ssh_pty_open` request keeps its own id for the whole terminal lifetime.
+
+```json
+{"id": "req-2", "action": "ssh_pty_input", "payload": {"session_id": "sess-1", "data": "ls -la\r"}}
+{"id": "req-3", "action": "ssh_pty_resize", "payload": {"session_id": "sess-1", "cols": 100, "rows": 30}}
+{"id": "req-4", "action": "ssh_pty_signal", "payload": {"session_id": "sess-1", "signal": "TERM"}}
+{"id": "req-5", "action": "ssh_pty_close", "payload": {"session_id": "sess-1"}}
+```
+
+| Action           | Payload                      | What it does                                                                                                     |
+| ---------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `ssh_pty_input`  | `session_id`, `data`         | Sends raw terminal input: characters, escape sequences, `"\u0003"` for Ctrl+C                                    |
+| `ssh_pty_resize` | `session_id`, `cols`, `rows` | Sends `window-change` to the server                                                                              |
+| `ssh_pty_signal` | `session_id`, `signal`       | Sends a signal: `INT`, `TERM`, `KILL`, `HUP`, `USR1`, etc. For Ctrl+C, `input` with `"\u0003"` is usually better |
+| `ssh_pty_close`  | `session_id`                 | Sends EOF and closes the channel; the final `closed` frame still arrives                                         |
+
+All four reply with `status: "ok"` and an empty payload when the operation reached the SSH channel.
+
+#### Errors and lifecycle
+
+- No SSH session with this id: `status: "error"`, `stderr: "Session dont founded by key. Create session first!"`.
+- A PTY is already open: `stderr: "PTY already open for session: <id>"`.
+- The PTY is still opening: `stderr: "PTY is opening for session: <id>"`. Retry the input/resize/signal action after `open` has finished.
+- No PTY: `stderr: "PTY not found for session: <id>"`.
+- Missing fields: `stderr: "Missing 'session_id' in payload"`, `Missing 'data' in payload`, `Missing or non-positive 'cols'/'rows' in payload`, `Missing 'signal' in payload`.
+- `cancel` with `target_id = <session id>` also stops the PTY (the progress `closed` frame has `cause: "cancelled"`).
+- `ssh_disconnect` and an IPC disconnect cancel the PTY before the SSH session is closed.
+- After `closed`, opening a PTY with the same session id is allowed again.
 
 ## 6. Python examples
 
@@ -732,6 +807,7 @@ The tests do not cover this scenario automatically.
 - SFTP error codes, `sftp_stat`, `list_dir` entry fields, unified `ok` status;
 - directory move (`sftp_move_dir`);
 - action cancellation: `cancel` with `target_id`, `status: "cancelled"`, `ssh_exec` — TERM → KILL after 3 s, SFTP transfers stop immediately; IPC is read concurrently with actions (responses are written under a shared `Mutex`); on IPC disconnect all actions are cancelled;
+- interactive PTY: `ssh_pty_open` streams terminal output as `status: "progress"` frames, `ssh_pty_input`, `ssh_pty_resize`, `ssh_pty_signal`, `ssh_pty_close`, one PTY per SSH session, backpressure and UTF-8 across packet boundaries; cancellation through `cancel`/`ssh_disconnect`;
 - Docker over an SSH tunnel to `/var/run/docker.sock` (bollard, `direct-streamlocal@openssh.com`), `docker_*` actions and error codes, live logs via `docker_logs` with `follow`.
 
 **Not done:**

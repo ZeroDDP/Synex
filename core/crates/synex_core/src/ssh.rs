@@ -243,6 +243,13 @@ impl SshSession {
         Ok(())
     }
 
+    // Открываем канал для интерактивного PTY. Конкретные pty-req, shell/exec
+    // и цикл чтения живут в pty_ssh.rs: здесь нужен только доступ к приватному
+    // handle сессии. Канал живёт независимо, сессию он не блокирует.
+    pub(crate) async fn open_session_channel(&self) -> Result<russh::Channel<client::Msg>> {
+        Ok(self.session.channel_open_session().await?)
+    }
+
     // Открываем канал для работы с SFTP
     pub async fn open_sftp_channel(&mut self) -> Result<russh::Channel<client::Msg>> {
         let channel = self.session.channel_open_session().await?;
