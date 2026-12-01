@@ -1,6 +1,6 @@
 # Сборка Synex для Windows, Linux и macOS. У каждой ОС свой сборщик и свой воркер
-# Windows и macOS используют готовые воркеры из backend/app/core/target/release.
-# Linux собирает Core на Ubuntu 22.04 для совместимости с этой версией glibc.
+# Все платформы собирают воркер из core/ одного и того же коммита.
+# Linux использует Ubuntu 22.04 для совместимости с этой версией glibc.
 # Каждый сборщик проверяет сборку: запускает её без окна и ждёт ответа /api/health с
 # запущенным воркером.
 #
@@ -18,7 +18,8 @@ on:
       - "packaging/**"
       - "VERSION"
       - "LICENSE"
-      - "backend/app/desktop.py"
+      - "backend/app/**"
+      - "core/**"
       - "backend/pyproject.toml"
       - "backend/uv.lock"
       - "frontend/package-lock.json"
@@ -84,11 +85,9 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Rust (Linux builds the worker from core/)
-        if: runner.os == 'Linux'
+      - name: Rust (build worker from core/)
         uses: dtolnay/rust-toolchain@stable
-      - if: runner.os == 'Linux'
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
 
@@ -102,7 +101,7 @@ jobs:
       - name: Build (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./packaging/windows/build.ps1 --clean --browser-smoke
+        run: ./packaging/windows/build.ps1 -FromCore --clean --browser-smoke
       - name: Install Linux desktop build and test dependencies
         if: runner.os == 'Linux'
         run: |
@@ -124,7 +123,7 @@ jobs:
           xvfb-run -a dbus-run-session -- bash packaging/linux/gui-smoke.sh "$extracted/$name/Synex"
       - name: Build (macOS)
         if: runner.os == 'macOS'
-        run: bash packaging/macos/build.sh --clean --browser-smoke --defer-archive
+        run: bash packaging/macos/build.sh --from-core --clean --browser-smoke --defer-archive
 
       - name: Verify macOS signature and architecture before archiving
         if: runner.os == 'macOS'

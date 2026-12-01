@@ -411,7 +411,7 @@ When the IPC connection is closed (the client disconnected), the worker cancels 
 
 An interactive terminal is a separate long-lived SSH channel inside an existing session: the worker requests a pseudo-terminal (`request_pty`) and starts a login shell or a command (`exec`). The PTY does not hold the session lock, so `ssh_exec`, monitoring, SFTP and Docker keep working on the same SSH connection.
 
-There is one PTY per SSH session. Its key is the session `id` (the same id used by `ssh_connect` and `ssh_exec`). Several UI tabs watch the same terminal. The `ssh_pty_open` request has its own unique `id`; the SSH session is passed in `payload.session_id`. Do not reuse the session id as the request id: the open request stays in flight for the whole terminal lifetime and would collide with other requests for that session on the same IPC channel.
+There is one PTY per SSH session. Its key is the session `id` (the same id used by `ssh_connect` and `ssh_exec`). IPC consumers can share one terminal among their subscribers. The `ssh_pty_open` request has its own unique `id`; the SSH session is passed in `payload.session_id`. Do not reuse the session id as the request id: the open request stays in flight for the whole terminal lifetime and would collide with other requests for that session on the same IPC channel.
 
 #### `ssh_pty_open`
 
@@ -819,7 +819,7 @@ The tests do not cover this scenario automatically.
 
 The backend passes the confirmed `host_key_fingerprint` to the worker and routes Docker operations through `docker_*` IPC. The Docker screen added in 0.5.0 uses the backend API.
 
-Core follow-ups include PTY and SSH output streaming over IPC, a separate `synex_plugin_host`, reusable SFTP channels, link-target metadata and preserving UTF-8 across Docker chunks.
+Backend exposes a PTY WebSocket described in [RUNNING.md](../RUNNING.md#interactive-ssh-terminal-api). The desktop Terminal screen still uses command mode. Core follow-ups include output streaming for regular SSH commands, a separate `synex_plugin_host`, reusable SFTP channels, link-target metadata and preserving UTF-8 across Docker chunks.
 
 ## 10. Docker
 

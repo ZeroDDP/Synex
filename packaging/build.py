@@ -268,6 +268,7 @@ def smoke_test(built: Path, port: int, *, browser: bool = False) -> None:
                         "node",
                         str(PACKAGING / "browser-smoke.cjs"),
                         f"http://127.0.0.1:{port}",
+                        version(),
                     ]
                 )
             log(f"OK: plugins {health.get('plugins')}, worker pid {worker.get('worker_pid')}")

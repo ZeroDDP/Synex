@@ -209,6 +209,12 @@ Enter the absolute key path in **SSH Key** and fill in **Passphrase** if require
 
 To start on another loopback port, pass `--port 8123`. An explicit argument overrides `PORT` from both the environment and `synex.env`.
 
+### Interactive SSH terminal API
+
+The Terminal screen in this build still uses command mode. To try the interactive shell from a WebSocket client, build the worker from `core/`, open an SSH session, and connect to `/api/ssh/sessions/{id}/pty?cols=80&rows=24`. With a worker that predates PTY, the endpoint responds with `ssh_pty_unsupported`. Windows Credential Manager, macOS Keychain and Linux Secret Service supply the default SSH vault master key.
+
+After the `started` event, send `{"type":"input","data":{"data":"ls\r"}}` or `{"type":"resize","data":{"cols":100,"rows":30}}`. Write `output.data.data` directly to the terminal. Send Ctrl+C as `"\u0003"` in an input message. `{"type":"close"}` closes the terminal, and the final `closed` event contains the reason. Closing the WebSocket releases the terminal and leaves the original SSH session open. There is one interactive terminal attachment per SSH session. The existing command WebSocket at `/api/ssh/sessions/{id}/ws` still supports history and replay.
+
 ## Settings
 
 `backend/.env` (the template with every setting described: `backend/.env.example`). An empty

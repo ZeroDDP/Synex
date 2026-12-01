@@ -7,6 +7,15 @@ for Windows, Linux and macOS.
 
 [Русская версия](CHANGELOG.ru.md)
 
+## [0.6.5] - 2026-12-02
+
+- Fixed log file discovery on SSH servers with zsh when the directory has no matching subdirectory files.
+- SSH profiles now distinguish users on the same host and port. Updated server cards in Dashboard and removed duplicate choices in Docker and Files ([#74](https://github.com/ZeroDDP/Synex/pull/74)).
+- Core adds an interactive SSH pseudo-terminal, including input, resize, output streaming and channel cleanup ([#75](https://github.com/ZeroDDP/Synex/pull/75)).
+- The backend reports the release version in API metadata and the WebSocket handshake.
+- Backend exposes the PTY WebSocket for integration. The current Terminal screen continues to use command mode.
+- Windows x64, Linux x64 and both macOS release jobs build the worker from the tagged sources. The build jobs keep startup, UI, license and memory checks.
+
 ## [0.6.0] - 2026-11-30
 
 - The Linux build opens a GTK/WebKitGTK desktop window. Pass `--browser` to use the browser.

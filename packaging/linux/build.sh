@@ -14,7 +14,7 @@ if [ "$(uname -m)" != "x86_64" ]; then FROM_CORE=1; fi
 
 if [ "$FROM_CORE" = 1 ]; then
   echo "==> Worker: cargo build --release in core/"
-  (cd "$ROOT/core" && cargo build --release -p synex_worker)
+  (cd "$ROOT/core" && cargo build --locked --release -p synex_worker)
   WORKER="$ROOT/core/target/release/synex_worker"
 else
   WORKER="$ROOT/backend/app/core/target/release/synex_worker_linux"

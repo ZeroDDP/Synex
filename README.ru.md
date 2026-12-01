@@ -13,16 +13,12 @@ SSH-терминал, мониторинг в реальном времени, D
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20·%20Linux%20·%20macOS-lightgrey)
 
 <p align="center">
-  <a href="https://github.com/ZeroDDP/Synex/releases/tag/v0.6.0">
-    <img src="https://img.shields.io/badge/Скачать_Synex-v0.6.0_Pre--release-D35400?style=for-the-badge&logo=github&logoColor=white" alt="Скачать Synex v0.6.0 pre-release">
+  <a href="https://github.com/ZeroDDP/Synex/releases">
+    <img src="https://img.shields.io/github/v/release/ZeroDDP/Synex?include_prereleases&amp;sort=semver&amp;label=Скачать_Synex&amp;color=D35400&amp;style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Скачать Synex">
   </a>
   <br>
   <sub>Windows · Linux · macOS</sub>
 </p>
-
-<!-- TODO(release): бейдж последнего релиза, когда появится первый тег
-![Release](https://img.shields.io/github/v/release/ZeroDDP/Synex?include_prereleases)
--->
 
 <!-- TODO(screenshots): главный скриншот или GIF (10–15 с: подключение → живые графики), до 5 МБ
 <img src="docs/screenshots/hero.gif" alt="Synex: подключение к серверу и живые метрики" width="100%">
@@ -95,7 +91,7 @@ flowchart LR
 
 | Плагин | Версия | Зависит от | API |
 |---|---|---|---|
-| `ssh` | 0.6.0 | — | `/api/ssh` — сессии, команды, WebSocket терминала с Ctrl+C, историей и дополнением, доверенные ключи серверов |
+| `ssh` | 0.6.0 | — | `/api/ssh` — сессии, команды, командный WebSocket с Ctrl+C, историей и дополнением, интерактивный PTY WebSocket, доверенные ключи серверов |
 | `keys` | 0.1.0 | — | `/api/keys` — зашифрованное хранилище SSH-ключей |
 | `connections` | 0.1.0 | `ssh` | `/api/connections` — сохранённые серверы |
 | `monitor` | 0.2.0 | `ssh` | `/api/monitor` и поток `metrics` в `/ws` |
@@ -250,14 +246,15 @@ pull request в `main` с зелёными проверками. Подробн�
 
 <!-- TODO(release): ссылка на CHANGELOG или страницу релизов после v1.0.0-rc1 -->
 
-### Статус команд для 0.6.0
+### Статус команды для 0.6.5
 
-| Команда | Реализовано | Остаётся |
+| Направление | Сделано | Осталось |
 |---|---|---|
-| Backend | SSH, SFTP, Git и Docker через действующий API; нативный выбор пути ключа в pywebview; IPC и REST/WS внешних плагинов с тестовым хостом | Сквозная приёмка desktop и обновления с пользовательскими данными; проверка с настоящим хостом; адаптеры PTY и потокового SSH после их появления в Core |
-| Core | Воркеры Windows, Linux и macOS; Docker Engine через SSH, SFTP, отмена и Docker follow | IPC для PTY и потока SSH, `synex_plugin_host`, переиспользование SFTP-канала и быстрые метаданные ссылок, сохранение UTF-8 на границах чанков Docker |
-| Frontend | Terminal и Files; экран Docker со списком, действиями, статистикой и последними логами; восстановление SSH, закрытие сессий и удаление профилей | Подключить Browse к `choose_ssh_key`, добавить живые Docker-логи и экран Git, экран установки внешних плагинов, PTY-интерфейс после Core |
-| Релизы | Сборки Windows x64, Linux x64, macOS Intel и ARM64; проверка запуска и замеры в CI; окно GTK/WebKitGTK на Linux | Проверить нативный выбор ключа на Windows и Mac. Подключить Apple Developer ID и нотаризацию. |
+| Backend | API SSH, SFTP, Git и Docker, нативный выбор ключа, API внешних плагинов с тестовым хостом, WebSocket интерактивного SSH-терминала с вводом, изменением размера и закрытием канала | Сквозная приёмка PTY с интерфейсом, поток для системных и файловых логов, проверка с настоящим хостом плагинов |
+| Core | Интерактивный PTY и поток событий ([#75](https://github.com/ZeroDDP/Synex/pull/75)), Docker Engine через SSH, SFTP и отмена операций в воркере | Поток для обычных SSH-команд, `synex_plugin_host`, переиспользование SFTP-канала и быстрые метаданные ссылок, UTF-8 на границах чанков Docker, сборка musl |
+| Frontend | Разные SSH-профили для одного хоста и порта, меньше дублей в Docker и Files, обновлённые карточки серверов в Dashboard ([#74](https://github.com/ZeroDDP/Synex/pull/74)) | Подключить xterm к PTY WebSocket и Browse к `choose_ssh_key`. Добавить живые Docker-логи, экран Git и установку внешних плагинов |
+| Design | В [#74](https://github.com/ZeroDDP/Synex/pull/74) вошли визуальные изменения Dashboard | Проверить состояния и управление PTY, установку и разрешения плагинов, пустые состояния и ошибки на трёх ОС |
+| Release | Настроена сборка Rust-воркера из того же коммита на всех четырёх платформах. Workflow проверяет запуск, UI и память | Дождаться матрицы 0.6.5, пройти проверку диалогов Windows и macOS и обновления с пользовательскими данными, добавить Developer ID и нотаризацию |
 
 ## Команда
 
