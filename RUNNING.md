@@ -215,6 +215,16 @@ The Terminal screen in this build still uses command mode. To try the interactiv
 
 After the `started` event, send `{"type":"input","data":{"data":"ls\r"}}` or `{"type":"resize","data":{"cols":100,"rows":30}}`. Write `output.data.data` directly to the terminal. Send Ctrl+C as `"\u0003"` in an input message. `{"type":"close"}` closes the terminal, and the final `closed` event contains the reason. Closing the WebSocket releases the terminal and leaves the original SSH session open. There is one interactive terminal attachment per SSH session. The existing command WebSocket at `/api/ssh/sessions/{id}/ws` still supports history and replay.
 
+If a PTY closes with `worker_timeout`, its dedicated connection has been released. You can reopen the terminal while the original SSH session is active. The interface follows reduced motion from the operating system. For browser mode, the browser provides this setting.
+
+### External plugins
+
+The package API is available in Swagger at `/api/docs` with `DEBUG=true`. With a compatible host configured, upload a local package as multipart field `file` to `POST /api/external-plugins/inspect`. Use the returned `preview_id` for install or update. Read the resulting card before enabling the plugin or granting permissions for the selected server.
+
+On `/ws`, `external_plugin.status` carries `id` and `state`. The `external_plugin.call` event carries `id`, `call_id` and `status`. After reconnecting, refresh the card and fetch any outstanding call at `GET /api/external-plugins/{plugin}/calls/{call_id}`. The REST response includes the result or error.
+
+Docker log clients can resume with `since=next_since`. The cursor takes precedence over `tail` when resuming. `truncated` indicates that the replay reached the backlog limit.
+
 ## Settings
 
 `backend/.env` (the template with every setting described: `backend/.env.example`). An empty
