@@ -51,7 +51,23 @@ async def invoke(request: Request, plugin: str, action: str, body: Invoke):
     raise HostError("not_found", "Unknown action")
 
 
-@router.get("/{plugin}/calls/{key}")
+@router.get(
+    "/{plugin}/calls/{key}",
+    responses={
+        200: {
+            "content": {
+                "application/json": {
+                    "example": {
+                        "call_id": "31bd59dd-ee2b-4f70-a3fd-63675781f204",
+                        "status": "done",
+                        "result": {"server_id": "server.example:22", "cpu_percent": 42},
+                        "error": None,
+                    }
+                }
+            }
+        }
+    },
+)
 async def status(request: Request, plugin: str, key: str):
     call = request.app.state.calls.get(plugin, key)
     return {"call_id": key, "status": call.status, "result": call.result, "error": call.error}

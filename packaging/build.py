@@ -103,18 +103,18 @@ _MAGIC = {"windows": (b"MZ",), "linux": (b"\x7fELF",), "macos": (
 )}  # fmt: skip
 
 
-def stage_worker(stage: Path, worker: Path) -> None:
-    log(f"Worker: {worker}")
-    if not worker.is_file():
-        raise SystemExit(f"worker not found: {worker}")
-    head = worker.read_bytes()[:4]
-    expected = _MAGIC[target_os()]
-    if not head.startswith(expected):
-        raise SystemExit(f"{worker} is not a {target_os()} executable (starts with {head!r})")
-    name = "synex_worker.exe" if target_os() == "windows" else "synex_worker"
-    target = stage / "worker" / name
+def stage_executable(source: Path, target: Path) -> None:
+    log(f"{target.name}: {source}")
+    if not source.is_file():
+        raise SystemExit(f"executable not found: {source}")
+    with source.open("rb") as stream:
+        head = stream.read(4)
+    if not head.startswith(_MAGIC[target_os()]):
+        raise SystemExit(f"{source} is not a {target_os()} executable (starts with {head!r})")
+    if target_os() == "windows":
+        target = target.with_suffix(".exe")
     target.parent.mkdir(parents=True)
-    shutil.copy2(worker, target)
+    shutil.copy2(source, target)
     if target_os() != "windows":
         target.chmod(0o755)
 
@@ -182,10 +182,11 @@ def verify_macos(built: Path, arch: str) -> None:
     license_file = built / "Contents" / "Resources" / "LICENSE"
     if not license_file.is_file() or license_file.read_bytes() != (ROOT / "LICENSE").read_bytes():
         raise SystemExit("The macOS bundle is missing the project license")
-    programs = (
-        executable(built),
-        built / "Contents" / "Frameworks" / "worker" / "synex_worker",
-    )
+    frameworks = built / "Contents" / "Frameworks"
+    programs = [executable(built), frameworks / "worker" / "synex_worker"]
+    plugin_host = frameworks / "plugin-host" / "synex_plugin_host"
+    if plugin_host.is_file():
+        programs.append(plugin_host)
     for program in programs:
         run(["lipo", str(program), "-verify_arch", arch])
     result = subprocess.run(
@@ -238,7 +239,7 @@ def archive(built: Path) -> Path:
 # ------------------------------------------------------------------- smoke
 
 
-def smoke_test(built: Path, port: int, *, browser: bool = False) -> None:
+def smoke_test(built: Path, port: int, *, browser: bool = False, plugin_host: bool = False) -> None:
     """Запустить сборку без окна с пустой папкой данных и проверить, что всё на месте."""
     log("Smoke test")
     program = executable(built)
@@ -254,6 +255,7 @@ def smoke_test(built: Path, port: int, *, browser: bool = False) -> None:
             "KEYSTORE_MASTER_KEY": "Zm9yLXNtb2tlLXRlc3Qtb25seS0wMTIzNDU2Nzg5YWI=",
             "PORT": str(port),
         }
+        env.pop("SYNEX_PLUGIN_HOST_PATH", None)
         process = subprocess.Popen([str(program), "--headless"], env=env)
         try:
             health = _wait_health(port, process)
@@ -262,6 +264,11 @@ def smoke_test(built: Path, port: int, *, browser: bool = False) -> None:
                 page = response.read().decode("utf-8", "replace")
             if '<div id="app">' not in page:
                 raise SystemExit("the build does not serve the UI on /")
+            if plugin_host:
+                endpoint = f"http://127.0.0.1:{port}/api/external-plugins"
+                with urllib.request.urlopen(endpoint, timeout=5) as response:
+                    if not isinstance(json.load(response).get("plugins"), list):
+                        raise SystemExit("Packaged external plugin host did not return a registry")
             if browser:
                 run(
                     [
@@ -310,6 +317,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build Synex for this OS")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--worker", type=Path, help="synex_worker for this OS")
+    parser.add_argument("--plugin-host", type=Path, help="optional synex_plugin_host for this OS")
     mode.add_argument(
         "--archive-macos",
         choices=("arm64", "x86_64"),
@@ -335,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
     if (args.archive_macos or args.defer_archive) and not macos:
         parser.error("macOS packaging options require macOS")
     if args.archive_macos:
+        if args.plugin_host:
+            parser.error("--plugin-host must be passed when building the app")
         expected_arch = "arm64" if target_arch() == "arm64" else "x86_64"
         if args.archive_macos != expected_arch:
             parser.error(f"expected a native macOS runner ({args.archive_macos})")
@@ -355,14 +365,18 @@ def main(argv: list[str] | None = None) -> int:
     shutil.copy2(ROOT / "VERSION", stage / "VERSION")
 
     build_ui(stage, clean=args.clean)
-    stage_worker(stage, args.worker.resolve())
+    stage_executable(args.worker.resolve(), stage / "worker" / "synex_worker")
+    if args.plugin_host:
+        stage_executable(args.plugin_host.resolve(), stage / "plugin-host" / "synex_plugin_host")
     window = not args.no_window
     built = build_app(stage, window=window)
     add_extras(built)
     if macos:
         sign_macos(built)
     if not args.no_smoke:
-        smoke_test(built, args.smoke_port, browser=args.browser_smoke)
+        smoke_test(
+            built, args.smoke_port, browser=args.browser_smoke, plugin_host=bool(args.plugin_host)
+        )
         if args.browser_smoke:
             smoke_test(built, args.smoke_port + 1, browser=True)
     if not args.defer_archive:

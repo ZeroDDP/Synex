@@ -17,7 +17,12 @@ WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
 WINDOW = os.environ["SYNEX_BUILD_WINDOW"] == "1"
 LINUX_GTK = sys.platform.startswith("linux") and WINDOW
-WORKER = STAGE / "worker" / ("synex_worker.exe" if WINDOWS else "synex_worker")
+SUFFIX = ".exe" if WINDOWS else ""
+WORKER = STAGE / "worker" / f"synex_worker{SUFFIX}"
+PLUGIN_HOST = STAGE / "plugin-host" / f"synex_plugin_host{SUFFIX}"
+binaries = [(str(WORKER), "worker")]
+if PLUGIN_HOST.is_file():
+    binaries.append((str(PLUGIN_HOST), "plugin-host"))
 
 hidden = [
     # Плагины ищутся на ходу (pkgutil): все модули app нужны в сборке
@@ -51,7 +56,7 @@ if LINUX_GTK:
 a = Analysis(  # noqa: F821
     [str(BACKEND / "app" / "desktop.py")],
     pathex=[str(BACKEND)],
-    binaries=[(str(WORKER), "worker")],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hidden,
     excludes=excludes,
