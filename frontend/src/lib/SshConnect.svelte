@@ -1,7 +1,9 @@
 <script>
   import { onMount } from 'svelte';
+  import { fade } from 'svelte/transition';
   import { BACKEND_URL } from './api/config.js';
   import { sshConnectionName, sshTargetKey, uniqueSshServers } from './sshIdentity.js';
+  import { motionDuration } from './motion.js';
 
   export let onClose = () => {};
   /** @type {(session: { session_id: string }) => void} */
@@ -530,7 +532,7 @@
   });
 </script>
 
-<div class="screen">
+<div class="screen" transition:fade={{ duration: motionDuration(150) }}>
   <!-- левая панель -->
 
   <section class="panel saved">

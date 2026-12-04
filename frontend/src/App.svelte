@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { fade } from 'svelte/transition';
   import Sidebar from './lib/Sidebar.svelte';
   import PageStub from './lib/PageStub.svelte';
   import AlertsPage from './lib/pages/AlertsPage.svelte';
@@ -19,6 +20,7 @@
     onEvent
   } from './lib/ws.js';
   import { selectedServerId, sshRecoveryStatus } from './lib/stores.js';
+  import { motionDuration } from './lib/motion.js';
 
   function connectionLabel(state) {
     if (state === 'online') return 'Backend connected';
@@ -168,25 +170,31 @@
           >×</button>
         </div>
       {/if}
-      {#if activeTab === 'dashboard'}
-        <DashboardPage onAddServer={openConnectionForm} />
-      {:else if activeTab === 'servers'}
-        <ServersPage
-          bind:showConnectForm
-          onConnected={handleSshConnected}
-          onSessionSelected={handleActiveSessionSelected}
-        />
-      {:else if activeTab === 'docker'}
-        <DockerPage />
-      {:else if activeTab === 'logs'}
-        <LogsPage onAddServer={openConnectionForm} />
-      {:else if activeTab === 'alerts'}
-        <AlertsPage
-          onUnreadCount={(count) => (unreadAlertCount = count)}
-          onOpenDashboard={openDashboardForServer}
-        />
-      {:else if activeTab === 'files'}
-        <FilesPage onAddSession={openConnectionForm} />
+      {#if activeTab !== 'terminal'}
+        {#key activeTab}
+          <div class="page-transition" transition:fade={{ duration: motionDuration(150) }}>
+            {#if activeTab === 'dashboard'}
+              <DashboardPage onAddServer={openConnectionForm} />
+            {:else if activeTab === 'servers'}
+              <ServersPage
+                bind:showConnectForm
+                onConnected={handleSshConnected}
+                onSessionSelected={handleActiveSessionSelected}
+              />
+            {:else if activeTab === 'docker'}
+              <DockerPage />
+            {:else if activeTab === 'logs'}
+              <LogsPage onAddServer={openConnectionForm} />
+            {:else if activeTab === 'alerts'}
+              <AlertsPage
+                onUnreadCount={(count) => (unreadAlertCount = count)}
+                onOpenDashboard={openDashboardForServer}
+              />
+            {:else if activeTab === 'files'}
+              <FilesPage onAddSession={openConnectionForm} />
+            {/if}
+          </div>
+        {/key}
       {/if}
       <TerminalPage
         initialSessionId={terminalSessionId}
@@ -320,5 +328,19 @@
     padding: 26px 24px 24px 30px;
     display: flex;
     flex-direction: column;
+  }
+
+  .page-transition {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  :global(.page-transition > *) {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
   }
 </style>

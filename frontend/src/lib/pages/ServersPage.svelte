@@ -252,6 +252,11 @@
     align-items: center;
     gap: var(--synex-space-4);
     padding: var(--synex-space-3) 0;
+    transition: background-color var(--synex-motion-fast) var(--synex-motion-ease);
+  }
+
+  .table-row:not(.table-row--head):hover {
+    background: var(--synex-bg-hover);
   }
 
   .table-row--head {
@@ -313,12 +318,14 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
+    transition: background-color var(--synex-motion-standard) var(--synex-motion-ease);
   }
 
   .status-text {
     font-size: var(--font-size-12);
     letter-spacing: 0.06em;
     text-transform: uppercase;
+    transition: color var(--synex-motion-standard) var(--synex-motion-ease);
   }
 
   .status-dot[data-status='online'] {

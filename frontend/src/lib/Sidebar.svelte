@@ -103,6 +103,9 @@
     font-weight: 600;
     letter-spacing: 0.03em;
     height: clamp(48px, 4.2vw, 60px);
+    transition:
+      background-color var(--synex-motion-fast) var(--synex-motion-ease),
+      color var(--synex-motion-fast) var(--synex-motion-ease);
   }
 
   .nav-icon {
@@ -126,6 +129,9 @@
     color: var(--synex-text-primary);
     font-size: 11px;
     font-weight: 700;
+    transition:
+      background-color var(--synex-motion-fast) var(--synex-motion-ease),
+      opacity var(--synex-motion-fast) var(--synex-motion-ease);
   }
 
   .nav-btn:hover {

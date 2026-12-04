@@ -68,6 +68,11 @@
   --synex-radius-lg: 20px;
   --synex-radius-full: 104px;
 
+  /* Motion */
+  --synex-motion-fast: 300ms;
+  --synex-motion-standard: 400ms;
+  --synex-motion-ease: cubic-bezier(0.2, 0, 0, 1);
+
   /* font families from google fonts */
   --font-host: 'Host Grotesk', sans-serif;
   --font-inter: 'Inter', sans-serif;
@@ -154,6 +159,44 @@ button {
   border: none;        
   padding: 0;          
   cursor: pointer;     
+  transition:
+    color var(--synex-motion-fast) var(--synex-motion-ease),
+    background-color var(--synex-motion-fast) var(--synex-motion-ease),
+    border-color var(--synex-motion-fast) var(--synex-motion-ease),
+    box-shadow var(--synex-motion-fast) var(--synex-motion-ease),
+    opacity var(--synex-motion-fast) var(--synex-motion-ease),
+    filter var(--synex-motion-fast) var(--synex-motion-ease);
+}
+
+button:active:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+:where([role='alert'], [role='status']) {
+  animation: synex-enter var(--synex-motion-standard) var(--synex-motion-ease) both;
+}
+
+@keyframes synex-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
 }
 /* end Base */
 
