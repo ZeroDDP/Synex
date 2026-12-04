@@ -244,15 +244,19 @@ into `main` with green checks. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <!-- TODO(release): ссылка на CHANGELOG или страницу релизов после v1.0.0-rc1 -->
 
-### Team status for 0.6.5
+### Team status for 0.7.0
+
+Frontend added transitions to navigation, menus and status changes, following the system's reduced-motion preference. The current Terminal screen uses command mode. [PR #78](https://github.com/ZeroDDP/Synex/pull/78)
+
+See the [changelog](CHANGELOG.md) for all changes in this release.
 
 | Team | Implemented | Open |
 |---|---|---|
-| Backend | SSH, SFTP, Git and Docker APIs, native SSH key picker, external plugin API with a test host, interactive SSH PTY WebSocket with input, resize and cleanup | End-to-end PTY acceptance with the UI, streaming for system and file logs, real plugin-host verification |
-| Core | Interactive PTY actions and event streaming ([#75](https://github.com/ZeroDDP/Synex/pull/75)), Docker Engine over SSH, SFTP and worker-side cancellation | Streaming for regular SSH commands, `synex_plugin_host`, SFTP channel reuse and cheaper link metadata, UTF-8 across Docker log chunks, musl build |
-| Frontend | Separate SSH profiles by host, port and username, fewer duplicate selectors in Docker and Files, updated Dashboard server cards ([#74](https://github.com/ZeroDDP/Synex/pull/74)) | Connect xterm to the PTY WebSocket and Browse to `choose_ssh_key`. Add live Docker logs, a Git screen and external plugin installation |
-| Design | Dashboard visual changes are included in [#74](https://github.com/ZeroDDP/Synex/pull/74) | Review PTY states and controls, the plugin permission and installation flow, and empty and error states across platforms |
-| Release | Configured all four jobs to build the Rust worker from the same commit, with startup, UI and memory checks in the release workflow | Confirm the 0.6.5 matrix, verify Windows and macOS native dialogs and upgrades with existing data, add Developer ID signing and notarization |
+| Backend | WebSocket PTY, native SSH key picker API, external plugin API with a test host, PTY close and cleanup, Docker log resume by cursor, optional plugin-host packaging and OpenAPI examples | Accept PTY with the UI, add streaming for system and file logs when Core supports it, test with the real plugin host |
+| Core | Interactive PTY and event streaming, Docker Engine over SSH, SFTP and worker-side cancellation | Stream regular SSH command output, add the plugin host, reuse SFTP channels, expose link target metadata, preserve UTF-8 across Docker log chunks, build for musl |
+| Frontend | Separate SSH profiles by username, updated Dashboard cards and reduced-motion-aware transitions | Connect xterm to PTY and Browse to the native picker, add live Docker logs, a Git screen and external plugin installation |
+| Design | Dashboard and transition changes shipped with Frontend | Review transitions with and without reduced motion, specify PTY states and controls, and review plugin permissions, empty states and errors |
+| Release | 0.6.5 shipped on all four targets. A packaged Windows upgrade to 0.7.0 preserved settings, a stored key and a saved SSH connection | Verify the 0.7.0 matrix, native dialogs, Linux and macOS upgrades, Developer ID signing and notarization |
 
 ## Team status for 0.4.0
 

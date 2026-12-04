@@ -7,6 +7,16 @@ for Windows, Linux and macOS.
 
 [Русская версия](CHANGELOG.ru.md)
 
+## [0.7.0] - 2026-12-04
+
+- Added transitions for navigation, menus and status changes with system reduced-motion support. [PR #78](https://github.com/ZeroDDP/Synex/pull/78)
+- Fixed an IPC stall when a client closes a stream while its output queue is full.
+- Release the PTY connection if its worker does not confirm closure within five seconds.
+- PTY reports closure when its parent SSH session closes. The OpenSSH check covers Ctrl+C and interactive `top` when procps is available.
+- Docker log replay uses the cursor instead of the initial `tail` limit after reconnect.
+- Added optional plugin-host packaging with a registry smoke test and OpenAPI examples for the plugin workflow.
+- Start connected memory measurements after the WebSocket handshake and fail when a required connection closes during the sample.
+
 ## [0.6.5] - 2026-12-02
 
 - Fixed log file discovery on SSH servers with zsh when the directory has no matching subdirectory files.

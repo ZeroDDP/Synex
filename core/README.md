@@ -819,7 +819,7 @@ The tests do not cover this scenario automatically.
 
 The backend passes the confirmed `host_key_fingerprint` to the worker and routes Docker operations through `docker_*` IPC. The Docker screen added in 0.5.0 uses the backend API.
 
-Backend exposes a PTY WebSocket described in [RUNNING.md](../RUNNING.md#interactive-ssh-terminal-api). The desktop Terminal screen still uses command mode. Core follow-ups include output streaming for regular SSH commands, a separate `synex_plugin_host`, reusable SFTP channels, link-target metadata and preserving UTF-8 across Docker chunks.
+Backend exposes a PTY WebSocket described in [RUNNING.md](../RUNNING.md#interactive-ssh-terminal-api). The desktop Terminal screen uses command mode. The PTY WebSocket uses a dedicated IPC connection for its companion SSH session. If cancellation is acknowledged without a final `closed` event, backend times out and releases the companion. Core follow-ups include output streaming for regular SSH commands, a separate `synex_plugin_host`, reusable SFTP channels, link-target metadata and preserving UTF-8 across Docker chunks.
 
 ## 10. Docker
 

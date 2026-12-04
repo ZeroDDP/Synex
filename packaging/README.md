@@ -58,6 +58,8 @@ bash packaging/macos/build.sh --from-core   # macOS: worker built for the host C
 With PowerShell 7 `pwsh packaging\windows\build.ps1` works too. `-NoInstaller` skips the
 Windows installer.
 
+To include an external plugin host, pass `--plugin-host /path/to/synex_plugin_host` to `build.py` or to the platform builder. Supply a native executable for the build target. The build smoke test checks that the packaged host returns its plugin registry. Set `SYNEX_PLUGIN_HOST_PATH` to override the bundled location at runtime. The 0.7.0 release matrix uses the default build without an external host.
+
 ## What a build does
 
 1. Builds the UI with same-origin API and WebSocket URLs (`npm ci` if needed, `npm run build`).
@@ -128,7 +130,7 @@ uv run --project backend --with psutil python packaging/measure_memory.py \
 
 The report goes to the console and to `packaging/dist/memory-<os>-<arch>.md`. The release
 workflow runs it on every OS and puts the tables into the release notes. Target (SYN-72):
-under 200 MB idle without the window.
+under 200 MB idle without the window. For the connected scenario, the sampler waits for the WebSocket hello before timing the sample. It fails the check if the connection closes during that interval.
 
 Linux build 0.1.0 (Ubuntu, x86_64, settle 15 s):
 

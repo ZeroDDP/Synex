@@ -33,6 +33,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -186,34 +187,38 @@ def api(port: int, method: str, path: str, body: object | None = None) -> dict:
     return json.loads(text) if text else {}
 
 
-async def ui_client(port: int, stop: asyncio.Event, paths: list[str]) -> None:
-    """Подключения UI: /ws и, если есть, живой лог. Читают всё, что приходит."""
-    from websockets.asyncio.client import connect
-
-    async def reader(path: str) -> None:
-        async with connect(f"ws://127.0.0.1:{port}{path}", max_size=None) as ws:
-            while not stop.is_set():
-                try:
-                    await asyncio.wait_for(ws.recv(), 1)
-                except TimeoutError:
-                    pass
-
-    tasks = [asyncio.create_task(reader(path)) for path in paths]
-    await stop.wait()
-    for task in tasks:
-        task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
-
-
 def run_with_clients(port: int, paths: list[str], seconds: float, measure) -> Sample:
     async def main() -> Sample:
-        stop = asyncio.Event()
-        clients = asyncio.create_task(ui_client(port, stop, paths))
-        await asyncio.sleep(seconds)
-        sample = measure()
-        stop.set()
-        await clients
-        return sample
+        from websockets.asyncio.client import connect
+
+        async def drain(socket) -> None:
+            async for _ in socket:
+                pass
+
+        async with AsyncExitStack() as stack:
+            readers = {}
+            try:
+                for path in paths:
+                    socket = await stack.enter_async_context(
+                        connect(f"ws://127.0.0.1:{port}{path}", max_size=None)
+                    )
+                    async with asyncio.timeout(10):
+                        hello = json.loads(await socket.recv())
+                    if hello.get("type") != "hello":
+                        raise RuntimeError(f"{path} did not send a WebSocket hello")
+                    readers[asyncio.create_task(drain(socket))] = path
+
+                done, _ = await asyncio.wait(
+                    readers, timeout=seconds, return_when=asyncio.FIRST_COMPLETED
+                )
+                for reader in done:
+                    reader.result()
+                    raise RuntimeError(f"{readers[reader]} closed before the memory sample")
+                return measure()
+            finally:
+                for reader in readers:
+                    reader.cancel()
+                await asyncio.gather(*readers, return_exceptions=True)
 
     return asyncio.run(main())
 

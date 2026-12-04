@@ -36,6 +36,8 @@ git push -u origin backend/search         # then open a PR on GitHub
 
 Changes under `core/` or `backend/app/` also trigger the packaging matrix. On Linux, backend CI checks PTY with the freshly built worker and OpenSSH. For acceptance, verify resize, Ctrl+C, a full-screen application and cleanup after disconnect. For UI changes, include a screenshot or a short capture of the tested flow.
 
+For navigation and animation changes, check rapid tab switching, keyboard focus after closing menus and behavior with reduced motion enabled. PTY changes should cover closing and reopening the terminal while the original SSH session remains active.
+
 ## Pre-release
 
 Merge the changes and check the Windows, Linux, macOS Intel and macOS ARM64 matrix. Align `VERSION`, the Python package version and both changelog entries at the commit you tag. Pushing `vX.Y.Z` starts publishing. The release includes the MIT license. Store Apple signing and API keys in GitHub Secrets for the release environment.
