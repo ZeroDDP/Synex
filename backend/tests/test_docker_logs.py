@@ -171,9 +171,13 @@ async def test_reconnect_with_since_does_not_repeat_lines(stream: Stream):
     async with stream.open() as ws:
         seen = await next_of(ws, "logs")
     stream.add(1, "while the UI was away")
+    stream.add(2, "another missed line")
 
-    async with stream.open(query=f"?since={seen['next_since']}") as ws:
-        assert texts(await next_of(ws, "logs")) == ["while the UI was away"]
+    async with stream.open(query=f"?tail=1&since={seen['next_since']}") as ws:
+        assert texts(await next_of(ws, "logs")) == [
+            "while the UI was away",
+            "another missed line",
+        ]
 
 
 async def test_ping_and_unknown_messages(stream: Stream):

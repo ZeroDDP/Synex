@@ -2,8 +2,8 @@
 ws://127.0.0.1:8000/api/docker/sessions/{session_id}/containers/{container}/logs/ws
 
 Параметры: `tail` (сколько последних строк показать сразу, по умолчанию 200) и `since`
-(время последней уже показанной строки: после переподключения UI передаёт `next_since`
-и не получает строки повторно).
+(время последней уже показанной строки: после переподключения UI передаёт `next_since`).
+При восстановлении по `since` вместо `tail` действует лимит MAX_LINES.
 
 Первый запрос читает историю. Служебная сессия получает новые строки через docker_logs с follow.
 
@@ -173,8 +173,9 @@ async def _poll(
     while not receiver.done():
         # tail=0: старые строки не нужны, но нужна точка отсчёта. Без неё следующий
         # опрос (без --since) принёс бы весь старый лог. Берём время последней строки.
-        skip_old = first and tail == 0 and since is None
-        limit = 1 if skip_old else tail if first else MAX_LINES
+        resume = since is not None
+        skip_old = first and tail == 0 and not resume
+        limit = MAX_LINES if resume or not first else (1 if skip_old else tail)
         try:
             lines, since = await fetch_logs(
                 manager,
@@ -209,7 +210,7 @@ async def _poll(
                             for line in lines
                         ],
                         "next_since": since,
-                        "truncated": not first and len(lines) >= MAX_LINES,
+                        "truncated": (resume or not first) and len(lines) >= MAX_LINES,
                     },
                 )
             first = False
