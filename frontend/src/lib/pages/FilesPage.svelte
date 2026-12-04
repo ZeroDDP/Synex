@@ -1,9 +1,11 @@
 <script>
   import { onMount } from 'svelte';
+  import { fade } from 'svelte/transition';
   import { BACKEND_URL } from '../api/config.js';
   import { selectedServerId } from '../stores.js';
   import { uniqueSshServers } from '../sshIdentity.js';
   import { onEvent } from '../ws.js';
+  import { motionDuration } from '../motion.js';
 
   export let onAddSession = () => {};
 
@@ -328,7 +330,12 @@
               on:click={() => (sessionMenuOpen = !sessionMenuOpen)}
             >V</button>
             {#if sessionMenuOpen}
-              <div class="session-menu" role="listbox" aria-label="SSH sessions">
+              <div
+                class="session-menu"
+                role="listbox"
+                aria-label="SSH sessions"
+                transition:fade={{ duration: motionDuration(120) }}
+              >
                 {#each visibleSessions as session (session.session_id)}
                   <button
                     type="button"
@@ -348,7 +355,11 @@
             on:click={toggleSearch}
           ><img src="/icons/search.svg" alt="" /></button>
           {#if searchOpen}
-            <form class="files-search-form" on:submit|preventDefault={runSearch}>
+            <form
+              class="files-search-form"
+              on:submit|preventDefault={runSearch}
+              transition:fade={{ duration: motionDuration(120) }}
+            >
               <input
                 type="search"
                 aria-label="Filter this folder or search subfolders"
@@ -667,6 +678,9 @@
     width: min(220px, 100%);
     margin: 2px 0 2px 31px;
     padding-left: 22px;
+    transition:
+      background-color var(--synex-motion-fast) var(--synex-motion-ease),
+      color var(--synex-motion-fast) var(--synex-motion-ease);
   }
 
   .folder-row--active,
@@ -709,6 +723,9 @@
     border-bottom: 1px solid var(--synex-border-default);
     color: var(--synex-text-muted);
     font-size: 16px;
+    transition:
+      background-color var(--synex-motion-fast) var(--synex-motion-ease),
+      color var(--synex-motion-fast) var(--synex-motion-ease);
   }
 
   .file-row {

@@ -1,8 +1,10 @@
 <script>
   import { onMount } from 'svelte';
+  import { fade } from 'svelte/transition';
   import { BACKEND_URL } from '../api/config.js';
   import { onEvent } from '../ws.js';
   import { selectedServerId } from '../stores.js';
+  import { motionDuration } from '../motion.js';
 
   export let onOpenDashboard = () => {};
   export let onUnreadCount = () => {};
@@ -165,6 +167,7 @@
             class="alert-card"
             class:alert-card--critical={alert.severity === 'critical'}
             class:alert-card--warning={alert.severity === 'warning'}
+            transition:fade={{ duration: motionDuration(140) }}
             on:click={() => openServer(alert)}
             aria-label={`${alert.title}. ${alert.message}. Open server ${alert.server} on Dashboard.`}
           >
@@ -275,6 +278,13 @@
 
   .alert-card:hover {
     filter: brightness(1.08);
+  }
+
+  .alert-card {
+    transition:
+      background-color var(--synex-motion-fast) var(--synex-motion-ease),
+      border-color var(--synex-motion-fast) var(--synex-motion-ease),
+      filter var(--synex-motion-fast) var(--synex-motion-ease);
   }
 
   .alert-icon {

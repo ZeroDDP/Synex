@@ -387,6 +387,11 @@
     color: var(--synex-text-muted);
   }
 
+  .range-btn:hover {
+    border-color: var(--synex-accent);
+    transition: border-color var(--synex-motion-fast) var(--synex-motion-ease);
+  }
+
   .range-btn--active {
     border-color: var(--synex-accent);
     color: var(--synex-accent);
@@ -513,6 +518,9 @@
 
   .status-list > li {
     border-left: 4px solid transparent;
+    transition:
+      border-color var(--synex-motion-standard) var(--synex-motion-ease),
+      background-color var(--synex-motion-standard) var(--synex-motion-ease);
   }
 
   .status-list > li:nth-child(even) {
@@ -538,6 +546,7 @@
     font: inherit;
     text-align: left;
     cursor: pointer;
+    transition: background-color var(--synex-motion-fast) var(--synex-motion-ease);
   }
 
   .status-row:hover {
@@ -607,6 +616,11 @@
     height: 6px;
     border-radius: 50%;
     background: currentColor;
+    transition: background-color var(--synex-motion-standard) var(--synex-motion-ease);
+  }
+
+  .status-state {
+    transition: color var(--synex-motion-standard) var(--synex-motion-ease);
   }
 
   .status-state[data-status='online'] {

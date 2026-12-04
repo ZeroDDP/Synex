@@ -1,9 +1,11 @@
 <script>
   import { onMount } from 'svelte';
+  import { fade } from 'svelte/transition';
   import { BACKEND_URL } from '../api/config.js';
   import { selectedServerId, servers } from '../stores.js';
   import { uniqueSshServers } from '../sshIdentity.js';
   import { onEvent } from '../ws.js';
+  import { motionDuration } from '../motion.js';
 
   let sessions = [];
   let sessionsError = '';
@@ -347,7 +349,7 @@
           {@const busy = Boolean(busyActions[container.id])}
           {@const running = container.state === 'running'}
           {@const paused = container.state === 'paused'}
-          <div class="container-entry">
+          <div class="container-entry" in:fade={{ duration: motionDuration(140) }}>
             <div class="table-row container-row" role="row">
               <span class="cell cell-container container-name" role="cell" title={container.name}>
                 {container.name}
@@ -415,7 +417,7 @@
               </span>
             </div>
             {#if logsContainer === container.id}
-              <div class="logs-row">
+              <div class="logs-row" transition:fade={{ duration: motionDuration(120) }}>
                 {#if logsLoading}
                   <span class="logs-hint">Loading container logs…</span>
                 {:else if logsError}
@@ -618,6 +620,11 @@
     min-height: 48px;
     color: var(--synex-text-secondary);
     font-size: 15px;
+    transition: background-color var(--synex-motion-fast) var(--synex-motion-ease);
+  }
+
+  .container-entry .container-row:hover {
+    background: var(--synex-bg-hover);
   }
 
   .container-name,
@@ -644,12 +651,14 @@
     height: 8px;
     border-radius: 50%;
     background: var(--synex-offline);
+    transition: background-color var(--synex-motion-standard) var(--synex-motion-ease);
   }
 
   .status-label {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    transition: color var(--synex-motion-standard) var(--synex-motion-ease);
   }
 
   .status-dot[data-state='running'] {

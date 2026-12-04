@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { fade } from 'svelte/transition';
   import { FitAddon } from '@xterm/addon-fit';
   import { SearchAddon } from '@xterm/addon-search';
   import { Terminal } from '@xterm/xterm';
@@ -10,6 +11,7 @@
   import { BACKEND_URL } from '../api/config.js';
   import { setServerUsernames, sshSessionReplacement } from '../stores.js';
   import { onEvent } from '../ws.js';
+  import { motionDuration } from '../motion.js';
   import {
     sshConnectionName,
     sshTargetKey,
@@ -1269,7 +1271,12 @@
             >+</button>
           </div>
           {#if sessionsMenuOpen}
-            <div class="terminal-session-menu" role="menu" aria-label="Servers">
+            <div
+              class="terminal-session-menu"
+              role="menu"
+              aria-label="Servers"
+              transition:fade={{ duration: motionDuration(120) }}
+            >
               <span class="terminal-menu-heading">SERVERS</span>
               {#if connectionsLoading}
                 <span class="terminal-menu-empty">Loading servers…</span>
