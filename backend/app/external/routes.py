@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.external.audit import record
 from app.external.ipc import HostError
@@ -12,12 +12,12 @@ router = APIRouter(prefix="/external-plugins", tags=["external plugins"])
 
 
 class Preview(BaseModel):
-    preview_id: str
+    preview_id: str = Field(examples=["fa843218-be92-43af-83ac-c8222b2e9a1d"])
 
 
 class Grant(BaseModel):
-    permission: Literal["metrics.read", "logs.read"]
-    server_id: str
+    permission: Literal["metrics.read", "logs.read"] = Field(examples=["metrics.read"])
+    server_id: str = Field(examples=["server.example:22"])
 
 
 async def change(request, method, params):
@@ -80,7 +80,28 @@ async def list_plugins(request: Request):
     return {"plugins": [dict(card, type="external") for card in result["plugins"]]}
 
 
-@router.get("/{plugin}")
+@router.get(
+    "/{plugin}",
+    responses={
+        200: {
+            "content": {
+                "application/json": {
+                    "example": {
+                        "type": "external",
+                        "manifest": {
+                            "id": "local.demo",
+                            "version": "1.0.0",
+                            "permissions": ["metrics.read"],
+                            "actions": [{"id": "summary", "input_schema": {"type": "object"}}],
+                        },
+                        "state": "disabled",
+                        "grants": [],
+                    }
+                }
+            }
+        }
+    },
+)
 async def get_plugin(request: Request, plugin: str):
     return dict(await request.app.state.plugin_host.request("get", {"id": plugin}), type="external")
 

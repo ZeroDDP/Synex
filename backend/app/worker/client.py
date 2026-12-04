@@ -365,6 +365,10 @@ class WorkerClient:
                     await asyncio.gather(item, return_exceptions=True)
         finally:
             self._progress.pop(request_id, None)
+            # If the reader is waiting on a full queue, wake its pending put.
+            # Future frames for this request are ignored once the stream is removed.
+            while not queue.empty():
+                queue.get_nowait()
             request.cancel()
             if item is not None:
                 item.cancel()

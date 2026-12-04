@@ -18,7 +18,11 @@ class PluginHost:
         binary = "synex_plugin_host.exe" if os.name == "nt" else "synex_plugin_host"
         packaged = Path(sys.executable).resolve().parent / binary
         source = Path(__file__).resolve().parents[3] / "core" / "target" / "release" / binary
-        default = packaged if packaged.exists() or getattr(sys, "frozen", False) else source
+        if getattr(sys, "frozen", False):
+            bundled = Path(sys._MEIPASS) / "plugin-host" / binary
+            default = bundled if bundled.is_file() else packaged
+        else:
+            default = packaged if packaged.is_file() else source
         self.command = command or [os.environ.get("SYNEX_PLUGIN_HOST_PATH") or str(default)]
         self.callback = callback
         self.event = event

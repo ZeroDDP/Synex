@@ -281,8 +281,15 @@ class FakeSession:
     id = "s"
 
 
-async def test_pty_stream_controls_and_socket_cleanup(fake_term, connect_body, monkeypatch):
+@pytest.mark.parametrize("confirm_close", [True, False])
+async def test_pty_stream_controls_and_socket_cleanup(
+    fake_term, connect_body, monkeypatch, confirm_close
+):
+    from app.plugins.ssh import pty
     from app.worker.client import WorkerClient
+
+    if not confirm_close:
+        monkeypatch.setattr(pty, "PTY_CLOSE_TIMEOUT", 0.1)
 
     closed = asyncio.Event()
     calls = []
@@ -299,7 +306,8 @@ async def test_pty_stream_controls_and_socket_cleanup(fake_term, connect_body, m
     async def request(self, action, payload=None, **options):
         if action == "cancel" and calls and payload == {"target_id": calls[0][1]["session_id"]}:
             calls.append((action, payload))
-            closed.set()
+            if confirm_close:
+                closed.set()
             return {}
         if action.startswith("ssh_pty_"):
             calls.append((action, payload))
@@ -320,7 +328,11 @@ async def test_pty_stream_controls_and_socket_cleanup(fake_term, connect_body, m
         await send_json(ws, "resize", {"cols": 100, "rows": 40})
         await send_json(ws, "input", {"data": "\x03"})
         await send_json(ws, "close")
-        assert (await recv_json(ws))["type"] == "closed"
+        message = await recv_json(ws)
+        if confirm_close:
+            assert message["type"] == "closed"
+        else:
+            assert (message["type"], message["data"]["error"]) == ("error", "worker_timeout")
         await ws.wait_closed()
 
     assert [action for action, _ in calls] == [

@@ -13,13 +13,15 @@ from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketState
 
 from app.core.config import settings
-from app.core.errors import AppError, WorkerCommandError, WorkerConnectionError
+from app.core.errors import AppError, WorkerCommandError, WorkerConnectionError, WorkerTimeoutError
 from app.plugins.ssh.errors import SSHSessionNotFoundError
 from app.plugins.ssh.manager import SSHSessionManager
 from app.plugins.ssh.session import CompanionSession
 from app.ws.hub import encode
 
 logger = structlog.get_logger()
+
+PTY_CLOSE_TIMEOUT = 5.0
 
 Dimension = Annotated[int, Field(strict=True, ge=1, le=1000)]
 
@@ -49,6 +51,7 @@ async def serve_pty_socket(
     companion = None
     tasks = set()
     started = asyncio.Event()
+    closed = asyncio.Event()
     try:
         session = manager.get(session_id)
         if session.pty_attached:
@@ -94,6 +97,7 @@ async def serve_pty_socket(
                     async with outbound:
                         await websocket.send_text(frame["stdout"])
                     if event["type"] == "closed":
+                        closed.set()
                         return
                 raise WorkerConnectionError("Terminal closed without a final event")
 
@@ -115,10 +119,17 @@ async def serve_pty_socket(
                         if started.is_set() and companion is not None:
                             # An explicit stop must finish even if the SSH server does
                             # not acknowledge channel close. This IPC owns only the PTY.
-                            await companion.channel.client.request(
-                                "cancel", {"target_id": companion.id}
-                            )
-                            continue
+                            try:
+                                async with asyncio.timeout(PTY_CLOSE_TIMEOUT):
+                                    await companion.channel.client.request(
+                                        "cancel", {"target_id": companion.id}
+                                    )
+                                    await closed.wait()
+                            except (TimeoutError, WorkerCommandError) as exc:
+                                raise WorkerTimeoutError(
+                                    "The worker did not confirm PTY closure"
+                                ) from exc
+                            return
                         await send("closed", {"reason": "closed", "cause": "closed"})
                         return
                     if kind == "input":
@@ -140,11 +151,19 @@ async def serve_pty_socket(
 
         tasks = {asyncio.create_task(open_and_forward()), asyncio.create_task(receive())}
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        pending = tasks - done
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
         for task in done:
             task.result()
     except WebSocketDisconnect:
         pass
     except AppError as exc:
+        if owns_pty and session.closed:
+            with suppress(OSError, WebSocketDisconnect):
+                await send("closed", {"reason": session.close_reason, "cause": "session_closed"})
+            return
         error = exc.code
         code = 4404 if isinstance(exc, SSHSessionNotFoundError) else 1011
         if isinstance(exc, WorkerCommandError) and "unknown action" in exc.stderr.lower():
