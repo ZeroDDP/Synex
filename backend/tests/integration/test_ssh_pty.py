@@ -29,12 +29,25 @@ async def test_pty_resize_close_and_leave_parent_usable(ui, ssh_target):
         await terminal.send("resize", {"cols": 101, "rows": 34})
         await terminal.send("input", {"data": "printf '\\n__synex_%s__\\n' \"$(stty size)\"\r"})
         expected = "__synex_34 101__"
-        output = ""
-        async with asyncio.timeout(10):
-            while expected not in output:
-                event = await terminal.next()
-                assert event["type"] == "output", event
-                output = (output + event["data"]["data"])[-8192:]
+        await wait_for_output(terminal, expected)
+
+        top_version = await ui.exec(session_id, "top -V", allow_interactive=True)
+        if "procps" in top_version["stdout"]:
+            await terminal.send(
+                "input", {"data": "LC_ALL=C top -d 1; printf '__synex_%s__\\n' top_closed\r"}
+            )
+            await wait_for_output(terminal, "Tasks:")
+            await terminal.send("input", {"data": "q"})
+            await wait_for_output(terminal, "__synex_top_closed__")
+
+        await terminal.send(
+            "input",
+            {"data": 'sh -c "printf __synex_%s__ sleeping; exec sleep 60"\r'},
+        )
+        await wait_for_output(terminal, "__synex_sleeping__")
+        await terminal.send("input", {"data": "\x03"})
+        await terminal.send("input", {"data": "printf '__synex_%s__\\n' interrupted\r"})
+        await wait_for_output(terminal, "__synex_interrupted__")
 
         result = await ui.exec(session_id, "printf 'parent alive'")
         assert result["stdout"] == "parent alive"
@@ -49,3 +62,28 @@ async def test_pty_resize_close_and_leave_parent_usable(ui, ssh_target):
 
     result = await ui.exec(session_id, "printf 'parent still alive'")
     assert result["stdout"] == "parent still alive"
+
+    # The preceding disconnect eventually releases its slot.
+    async with asyncio.timeout(10):
+        while True:
+            async with connect(url, origin=UI_ORIGIN) as reopened:
+                terminal = Stream(reopened)
+                first = await terminal.next()
+                if first["type"] == "started":
+                    deleted = await ui.api.delete(f"/api/ssh/sessions/{session_id}")
+                    assert deleted.is_success
+                    final = await terminal.wait_for("closed")
+                    assert final["data"]["reason"] == "closed"
+                    await reopened.wait_closed()
+                    break
+                assert first["data"]["error"] == "ssh_pty_busy", first
+            await asyncio.sleep(0.05)
+
+
+async def wait_for_output(terminal: Stream, expected: str) -> None:
+    output = ""
+    async with asyncio.timeout(10):
+        while expected not in output:
+            event = await terminal.next()
+            assert event["type"] == "output", event
+            output = (output + event["data"]["data"])[-8192:]
