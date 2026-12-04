@@ -377,3 +377,41 @@ async def test_progress_frames_and_final_response(fake_worker, missing_socket_pa
         assert client.status()["pending_requests"] == 0
     finally:
         await client.disconnect()
+
+
+async def test_closing_progress_unblocks_reader(fake_worker, missing_socket_path, monkeypatch):
+    import msgpack
+
+    from tests.fake_worker import reply
+
+    async def batches(protocol, body):
+        request = msgpack.unpackb(body, raw=False)
+        if request["action"] == "docker_logs":
+            for n in range(10):
+                protocol.send(reply(request["id"], "progress", stdout=str(n)))
+        protocol.send(reply(request["id"], "ok", stdout="done"))
+
+    monkeypatch.setattr(FakeWorkerProtocol, "_handle", batches)
+    client = await make_client(fake_worker.port, missing_socket_path)
+    blocked = asyncio.Event()
+    dispatch = client._dispatch
+
+    def observe_last_frame(body):
+        message = dispatch(body)
+        if message is not None and message["payload"]["stdout"] == "9":
+            blocked.set()
+        return message
+
+    monkeypatch.setattr(client, "_dispatch", observe_last_frame)
+    try:
+        stream = client.progress("docker_logs", {}, request_id="stream")
+        assert (await anext(stream))["stdout"] == "0"
+        await asyncio.wait_for(blocked.wait(), 2)
+        assert client._progress["stream"].full()
+        await stream.aclose()
+
+        result = await client.request("test_sleep", {"seconds": 0})
+        assert result["stdout"] == "done"
+        assert client.status()["pending_requests"] == 0
+    finally:
+        await client.disconnect()
