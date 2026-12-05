@@ -15,7 +15,7 @@
 - A command's return code (`exit_code`) comes from the SSH protocol; if the process is killed by a signal it is `128 + signal number`.
 - All errors are returned in the response; the binary must not panic.
 
-Not implemented yet (SFTP progress frames, SFTP channel reuse, folder transfer, Docker), see section 9.
+Section 10 covers Docker actions. Files in 0.8.0 uses the existing SFTP actions. For a symbolic link, `sftp_stat` reports the size of the link itself. The target type and byte count require separate checks. Section 9 lists the remaining SFTP work.
 
 ## 2. Platform support and transport
 

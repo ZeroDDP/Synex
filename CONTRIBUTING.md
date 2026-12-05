@@ -38,6 +38,8 @@ Changes under `core/` or `backend/app/` also trigger the packaging matrix. On Li
 
 For navigation and animation changes, check rapid tab switching, keyboard focus after closing menus and behavior with reduced motion enabled. PTY changes should cover closing and reopening the terminal while the original SSH session remains active.
 
+For Files changes, use a temporary directory on the test server. Create a folder from the **+** menu, upload a file, rename and download it, compare the bytes with the original, then delete the test entry. Regression cases for links and failed replacements live in `tests/test_sftp_api.py`. Search boundary cases live in `tests/test_sftp_search.py`. Both paths are relative to `backend/`.
+
 ## Pre-release
 
 Merge the changes and check the Windows, Linux, macOS Intel and macOS ARM64 matrix. Align `VERSION`, the Python package version and both changelog entries at the commit you tag. Pushing `vX.Y.Z` starts publishing. The release includes the MIT license. Store Apple signing and API keys in GitHub Secrets for the release environment.
