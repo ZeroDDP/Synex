@@ -49,7 +49,7 @@ pnpm-debug.log*
 
 #Rust
 
-/core/target/
+core/target/
 # ...но папка крейта с тем же именем не игнорируется: иначе git не видит новые файлы в ней
 !core/crates/synex_worker/
 *.pdb
