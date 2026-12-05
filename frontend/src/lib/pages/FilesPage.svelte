@@ -12,6 +12,9 @@
   let sessions = [];
   let sessionId = '';
   let sessionMenuOpen = false;
+  let plusMenuOpen = false;
+  let createFolderOpen = false;
+  let newFolderName = '';
   let sessionLoading = true;
   let info = null;
   let listing = null;
@@ -28,6 +31,14 @@
   let sessionError = '';
   let sessionRequest = 0;
   let directoryRequest = 0;
+  let uploadInput;
+  let uploadProgress = null;
+  let transfers = [];
+  let operationBusy = false;
+  let dragActive = false;
+  let renamingPath = '';
+  let renameValue = '';
+  const transferExpiryTimers = new Map();
 
   $: visibleSessions = uniqueSshServers(sessions);
   $: visibleEntries = searchResults
@@ -40,6 +51,7 @@
   $: sessionLabel = selectedSession()
     ? `${selectedSession().username}@${selectedSession().host}:${selectedSession().port}`
     : 'SSH session';
+  $: visibleTransfers = transfers.filter((transfer) => transfer.session_id === sessionId).slice(0, 3);
 
   function isRecord(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -131,6 +143,9 @@
   async function selectSession(nextSessionId) {
     sessionId = nextSessionId;
     sessionMenuOpen = false;
+    plusMenuOpen = false;
+    createFolderOpen = false;
+    newFolderName = '';
     info = null;
     listing = null;
     treeListing = null;
@@ -286,10 +301,322 @@
     }
   }
 
+  function entryParent(entry) {
+    return typeof entry.parent === 'string' && entry.parent ? entry.parent : currentPath;
+  }
+
+  function updateTransfer(value) {
+    if (
+      !isRecord(value) ||
+      typeof value.id !== 'string' ||
+      typeof value.session_id !== 'string' ||
+      typeof value.name !== 'string' ||
+      typeof value.status !== 'string' ||
+      (value.direction !== 'upload' && value.direction !== 'download')
+    ) return;
+
+    transfers = [value, ...transfers.filter((transfer) => transfer.id !== value.id)].slice(0, 10);
+    clearTimeout(transferExpiryTimers.get(value.id));
+    transferExpiryTimers.delete(value.id);
+    if (value.status === 'completed') {
+      transferExpiryTimers.set(value.id, setTimeout(() => {
+        transfers = transfers.filter((transfer) => transfer.id !== value.id);
+        transferExpiryTimers.delete(value.id);
+      }, 3000));
+    }
+  }
+
+  function transferPercent(transfer) {
+    if (Number.isFinite(transfer.percent)) return Math.max(0, Math.min(100, transfer.percent));
+    return transfer.status === 'completed' ? 100 : null;
+  }
+
+  function transferStatus(status) {
+    const labels = {
+      queued: 'Queued',
+      scanning: 'Scanning',
+      running: 'Transferring',
+      verifying: 'Verifying',
+      completed: 'Done',
+      failed: 'Failed',
+      cancelled: 'Cancelled'
+    };
+    return labels[status] || status;
+  }
+
+  function beginUpload() {
+    uploadInput?.click();
+  }
+
+  function toggleCreateMenu() {
+    plusMenuOpen = !plusMenuOpen;
+    if (plusMenuOpen) {
+      sessionMenuOpen = false;
+      createFolderOpen = false;
+    }
+  }
+
+  function toggleSessionMenu() {
+    sessionMenuOpen = !sessionMenuOpen;
+    if (sessionMenuOpen) {
+      plusMenuOpen = false;
+      createFolderOpen = false;
+    }
+  }
+
+  function beginFolderCreation() {
+    createFolderOpen = true;
+    newFolderName = '';
+  }
+
+  function cancelFolderCreation() {
+    createFolderOpen = false;
+    newFolderName = '';
+    plusMenuOpen = false;
+  }
+
+  async function createFolder() {
+    const name = newFolderName.trim();
+    if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) {
+      error = 'Enter a valid folder name without path separators.';
+      return;
+    }
+    if (operationBusy || !sessionId || !currentPath) return;
+
+    const separator = currentPath.includes('\\') && !currentPath.includes('/') ? '\\' : '/';
+    const parent = currentPath.replace(/[\\/]+$/, '');
+    const path = `${parent}${separator}${name}`;
+    operationBusy = true;
+    error = '';
+    try {
+      const created = await request(`/api/sftp/sessions/${encodeURIComponent(sessionId)}/mkdir`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path })
+      });
+      if (!isRecord(created) || typeof created.path !== 'string') {
+        throw new Error('Backend returned an invalid folder response.');
+      }
+      plusMenuOpen = false;
+      createFolderOpen = false;
+      newFolderName = '';
+      await loadDirectory(sessionId, currentPath, created.path);
+    } catch (requestError) {
+      error = `Could not create folder: ${errorMessage(requestError)}`;
+    } finally {
+      operationBusy = false;
+    }
+  }
+
+  function chooseUploadFromMenu() {
+    plusMenuOpen = false;
+    beginUpload();
+  }
+
+  function handleFileSelection(event) {
+    const files = event.currentTarget.files;
+    if (files?.length) void uploadFiles(files);
+    event.currentTarget.value = '';
+  }
+
+  function handleDragOver(event) {
+    if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    dragActive = true;
+  }
+
+  function handleDragLeave(event) {
+    if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+      dragActive = false;
+    }
+  }
+
+  function handleDrop(event) {
+    event.preventDefault();
+    dragActive = false;
+    if (event.dataTransfer?.files.length) void uploadFiles(event.dataTransfer.files);
+  }
+
+  function uploadFile(file, targetSession, targetPath) {
+    const params = new URLSearchParams({ path: targetPath, name: file.name });
+    const url = `${BACKEND_URL}/api/sftp/sessions/${encodeURIComponent(targetSession)}/upload?${params}`;
+
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url);
+      xhr.upload.addEventListener('progress', (event) => {
+        uploadProgress = {
+          name: file.name,
+          loaded: event.loaded,
+          total: event.lengthComputable ? event.total : file.size,
+          percent: event.lengthComputable && event.total > 0
+            ? Math.round((event.loaded / event.total) * 100)
+            : null
+        };
+      });
+      xhr.addEventListener('load', () => {
+        let data = null;
+        try {
+          data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+        } catch {
+          reject(new Error('Backend returned an invalid upload response.'));
+          return;
+        }
+        if (xhr.status < 200 || xhr.status >= 300) {
+          reject(new Error(
+            typeof data?.detail === 'string' ? data.detail : `Backend returned HTTP ${xhr.status}.`
+          ));
+          return;
+        }
+        if (!isRecord(data) || typeof data.id !== 'string' || typeof data.status !== 'string') {
+          reject(new Error('Backend returned an invalid upload status.'));
+          return;
+        }
+        updateTransfer(data);
+        resolve(data);
+      });
+      xhr.addEventListener('error', () => {
+        reject(new Error(`Could not reach backend at ${BACKEND_URL}.`));
+      });
+      xhr.addEventListener('abort', () => reject(new Error('Upload was cancelled.')));
+      xhr.send(file);
+    });
+  }
+
+  async function uploadFiles(fileList) {
+    if (!sessionId || !currentPath || operationBusy) return;
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    const targetSession = sessionId;
+    const targetPath = currentPath;
+    operationBusy = true;
+    error = '';
+    try {
+      for (const file of files) {
+        uploadProgress = { name: file.name, loaded: 0, total: file.size, percent: 0 };
+        await uploadFile(file, targetSession, targetPath);
+        uploadProgress = null;
+      }
+      await loadDirectory(targetSession, targetPath);
+    } catch (requestError) {
+      const failedName = uploadProgress?.name || 'file';
+      if (targetSession === sessionId && targetPath === currentPath) {
+        await loadDirectory(targetSession, targetPath);
+      }
+      error = `Could not upload ${failedName}: ${errorMessage(requestError)}`;
+    } finally {
+      uploadProgress = null;
+      operationBusy = false;
+    }
+  }
+
+  function startRename(entry) {
+    renamingPath = entry.path;
+    renameValue = entry.name;
+    selectedPath = entry.path;
+  }
+
+  function cancelRename() {
+    renamingPath = '';
+    renameValue = '';
+  }
+
+  async function commitRename(entry) {
+    const name = renameValue.trim();
+    if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) {
+      error = 'Enter a valid file name without path separators.';
+      return;
+    }
+    if (name === entry.name) {
+      cancelRename();
+      return;
+    }
+    if (operationBusy) return;
+
+    const separatorIndex = Math.max(entry.path.lastIndexOf('/'), entry.path.lastIndexOf('\\'));
+    const target = `${entry.path.slice(0, separatorIndex + 1)}${name}`;
+    operationBusy = true;
+    error = '';
+    try {
+      await request(`/api/sftp/sessions/${encodeURIComponent(sessionId)}/move`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: entry.path, target, overwrite: false })
+      });
+      cancelRename();
+      await loadDirectory(sessionId, entryParent(entry), target);
+    } catch (requestError) {
+      error = `Could not rename ${entry.name}: ${errorMessage(requestError)}`;
+    } finally {
+      operationBusy = false;
+    }
+  }
+
+  async function deleteEntry(entry) {
+    if (operationBusy) return;
+    const description = entry.is_dir ? 'the folder and all of its contents' : 'this file';
+    if (!window.confirm(`Delete ${description} "${entry.name}"? This cannot be undone.`)) return;
+
+    operationBusy = true;
+    error = '';
+    try {
+      const params = new URLSearchParams({ path: entry.path, recursive: String(entry.is_dir) });
+      await request(`/api/sftp/sessions/${encodeURIComponent(sessionId)}/entry?${params}`, {
+        method: 'DELETE'
+      });
+      if (selectedPath === entry.path) selectedPath = '';
+      await loadDirectory(sessionId, entryParent(entry));
+    } catch (requestError) {
+      error = `Could not delete ${entry.name}: ${errorMessage(requestError)}`;
+    } finally {
+      operationBusy = false;
+    }
+  }
+
+  async function downloadEntry(entry) {
+    if (operationBusy) return;
+    operationBusy = true;
+    error = '';
+    try {
+      const params = new URLSearchParams({ path: entry.path });
+      const response = await fetch(
+        `${BACKEND_URL}/api/sftp/sessions/${encodeURIComponent(sessionId)}/download?${params}`
+      );
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(
+          typeof data?.detail === 'string' ? data.detail : `Backend returned HTTP ${response.status}.`
+        );
+      }
+
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = entry.name;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (requestError) {
+      error = `Could not download ${entry.name}: ${errorMessage(requestError)}`;
+    } finally {
+      operationBusy = false;
+    }
+  }
+
   onMount(() => {
     const unsubscribe = onEvent('ssh.session', () => void loadSessions());
+    const unsubscribeTransfers = onEvent('sftp.transfer', updateTransfer);
     void loadSessions();
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      unsubscribeTransfers();
+      for (const timer of transferExpiryTimers.values()) clearTimeout(timer);
+      transferExpiryTimers.clear();
+    };
   });
 </script>
 
@@ -307,6 +634,14 @@
     </div>
   {:else}
     <div class="files-panel">
+      <input
+        bind:this={uploadInput}
+        class="files-upload-input"
+        type="file"
+        multiple
+        aria-label="Choose files to upload"
+        on:change={handleFileSelection}
+      />
       <header class="files-head">
         <nav class="breadcrumbs" aria-label="Current folder">
           {#each pathParts as part, index (part.path)}
@@ -320,14 +655,14 @@
         </nav>
 
         <div class="files-controls">
-          <button type="button" class="files-plus" aria-label="Unavailable" disabled>+</button>
           <div class="session-picker">
             <button
               type="button"
               class="files-session-toggle"
               aria-label={`Select SSH session. Current session: ${sessionLabel}`}
               aria-expanded={sessionMenuOpen}
-              on:click={() => (sessionMenuOpen = !sessionMenuOpen)}
+              disabled={operationBusy}
+              on:click={toggleSessionMenu}
             >V</button>
             {#if sessionMenuOpen}
               <div
@@ -347,13 +682,55 @@
               </div>
             {/if}
           </div>
+          <div class="create-picker">
+            <button
+              type="button"
+              class="files-create-toggle"
+              aria-label={plusMenuOpen ? 'Close create menu' : 'Create folder or upload file'}
+              aria-expanded={plusMenuOpen}
+              disabled={operationBusy || loading}
+              on:click={toggleCreateMenu}
+            >+</button>
+            {#if plusMenuOpen}
+              <div id="files-create-menu" class="files-create-menu" role="group" aria-label="Create or upload">
+                {#if createFolderOpen}
+                  <form
+                    class="create-folder-form"
+                    on:submit|preventDefault={createFolder}
+                  >
+                    <input
+                      type="text"
+                      bind:value={newFolderName}
+                      placeholder="Folder name"
+                      aria-label="New folder name"
+                      disabled={operationBusy}
+                      on:keydown={(event) => event.key === 'Escape' && cancelFolderCreation()}
+                    />
+                    <div class="create-folder-actions">
+                      <button type="submit" disabled={operationBusy || !newFolderName.trim()}>Create</button>
+                      <button type="button" disabled={operationBusy} on:click={cancelFolderCreation}>Cancel</button>
+                    </div>
+                  </form>
+                {:else}
+                  <button type="button" disabled={operationBusy} on:click={beginFolderCreation}>
+                    <span class="create-menu-icon create-menu-icon--folder" aria-hidden="true"></span>
+                    <span>Create folder</span>
+                  </button>
+                  <button type="button" disabled={operationBusy} on:click={chooseUploadFromMenu}>
+                    <span class="create-menu-icon create-menu-icon--upload" aria-hidden="true"></span>
+                    <span>Upload file</span>
+                  </button>
+                {/if}
+              </div>
+            {/if}
+          </div>
           <button
             type="button"
             class="files-search-toggle"
             aria-label={searchOpen ? 'Close file search' : 'Search files'}
             aria-expanded={searchOpen}
             on:click={toggleSearch}
-          ><img src="/icons/search.svg" alt="" /></button>
+          ><span class="files-search-icon" aria-hidden="true"></span></button>
           {#if searchOpen}
             <form
               class="files-search-form"
@@ -380,6 +757,56 @@
       {/if}
       {#if searchNotice}
         <div class="files-search-notice" role="status">{searchNotice}</div>
+      {/if}
+
+      {#if uploadProgress}
+        <div class="transfer-progress" role="status" aria-live="polite">
+          <div class="transfer-progress-label">
+            <img src="/icons/sftp/states/Loading.svg" alt="" />
+            <span>Sending {uploadProgress.name} to Synex</span>
+            <span>{uploadProgress.percent === null ? 'Sending…' : `${uploadProgress.percent}%`}</span>
+          </div>
+          <div class="transfer-scale">
+            <span>0%</span>
+            <progress
+              max="100"
+              value={uploadProgress.percent ?? undefined}
+              aria-label={`Uploading ${uploadProgress.name}`}
+            ></progress>
+            <span>100%</span>
+          </div>
+        </div>
+      {/if}
+      {#if visibleTransfers.length}
+        <div class="transfer-list" aria-label="Recent file transfers" aria-live="polite">
+          {#each visibleTransfers as transfer (transfer.id)}
+            {@const percent = transferPercent(transfer)}
+            <div class="transfer-item" out:fade={{ duration: motionDuration(180) }}>
+              <div class="transfer-progress-label">
+                <img
+                  src={transfer.status === 'completed'
+                    ? '/icons/sftp/states/Done.svg'
+                    : transfer.status === 'failed' || transfer.status === 'cancelled'
+                      ? '/icons/sftp/states/Disabled.svg'
+                      : '/icons/sftp/states/Loading.svg'}
+                  alt=""
+                />
+                <span>{transfer.direction === 'upload' ? 'Uploading' : 'Downloading'} {transfer.name}</span>
+                <span>{transfer.status === 'failed' ? (transfer.detail || transfer.error || 'Failed') : transferStatus(transfer.status)}</span>
+                {#if percent !== null}<span>{Math.round(percent)}%</span>{/if}
+              </div>
+              <div class="transfer-scale">
+                <span>0%</span>
+                <progress
+                  max="100"
+                  value={percent ?? undefined}
+                  aria-label={`${transferStatus(transfer.status)} ${transfer.name}`}
+                ></progress>
+                <span>100%</span>
+              </div>
+            </div>
+          {/each}
+        </div>
       {/if}
 
       <div class="files-browser">
@@ -411,10 +838,23 @@
           {/if}
         </aside>
 
-        <div class="files-table" aria-busy={loading || searchLoading}>
+        <div
+          class="files-table"
+          class:files-table--drag-active={dragActive}
+          role="region"
+          aria-label="Remote files and upload drop area"
+          aria-busy={loading || searchLoading || operationBusy}
+          on:dragover={handleDragOver}
+          on:dragleave={handleDragLeave}
+          on:drop={handleDrop}
+        >
+          {#if dragActive}
+            <div class="files-drop-overlay" aria-hidden="true">Drop files to upload</div>
+          {/if}
           <div class="files-table-head">
             <span>NAME</span>
             <span>SIZE</span>
+            <span class="files-actions-heading">ACTIONS</span>
           </div>
           {#if loading && !listing}
             <p class="files-message">Loading folder…</p>
@@ -424,15 +864,76 @@
             </p>
           {:else}
             {#each visibleEntries as entry (entry.path)}
-              <button
-                type="button"
-                class="file-row"
-                class:file-row--selected={selectedPath === entry.path}
-                on:click={() => searchResults ? void openSearchResult(entry) : openEntry(entry)}
-              >
-                <span class="file-name">{entry.name}</span>
+              <div class="file-row" class:file-row--selected={selectedPath === entry.path}>
+                {#if renamingPath === entry.path}
+                  <form
+                    class="file-rename-form"
+                    on:submit|preventDefault={() => void commitRename(entry)}
+                  >
+                    <span
+                      class="entry-icon"
+                      class:entry-icon--folder={entry.is_dir}
+                      class:entry-icon--file={!entry.is_dir}
+                      aria-hidden="true"
+                    ></span>
+                    <input
+                      bind:value={renameValue}
+                      aria-label={`New name for ${entry.name}`}
+                      disabled={operationBusy}
+                      on:keydown={(event) => event.key === 'Escape' && cancelRename()}
+                    />
+                    <button type="submit" class="rename-confirm" aria-label="Save name" disabled={operationBusy}>✓</button>
+                    <button type="button" class="rename-cancel" aria-label="Cancel rename" on:click={cancelRename}>×</button>
+                  </form>
+                {:else}
+                  <button
+                    type="button"
+                    class="file-open"
+                    disabled={operationBusy}
+                    on:click={() => searchResults ? void openSearchResult(entry) : openEntry(entry)}
+                  >
+                    <span
+                      class="entry-icon"
+                      class:entry-icon--folder={entry.is_dir}
+                      class:entry-icon--file={!entry.is_dir}
+                      aria-hidden="true"
+                    ></span>
+                    <span class="file-name">{entry.name}</span>
+                  </button>
+                {/if}
                 <span class="file-size">{formatSize(entry.size)}</span>
-              </button>
+                <div class="file-actions">
+                  <button
+                    type="button"
+                    class="file-action"
+                    aria-label={`Download ${entry.name}`}
+                    title="Download"
+                    disabled={operationBusy || entry.is_dir}
+                    on:click={() => void downloadEntry(entry)}
+                  ><span class="file-action-icon file-action-icon--download" aria-hidden="true"></span></button>
+                  <button
+                    type="button"
+                    class="file-action file-action--rename"
+                    aria-label={`Rename ${entry.name}`}
+                    title="Rename"
+                    disabled={operationBusy}
+                    on:click={() => startRename(entry)}
+                  >
+                    <img class="rename-state rename-state--default" src="/icons/sftp/states/Default.svg" alt="" />
+                    <img class="rename-state rename-state--hover" src="/icons/sftp/states/Hover.svg" alt="" />
+                    <img class="rename-state rename-state--pressed" src="/icons/sftp/states/Pressed.svg" alt="" />
+                    <img class="rename-state rename-state--disabled" src="/icons/sftp/states/Disabled.svg" alt="" />
+                  </button>
+                  <button
+                    type="button"
+                    class="file-action file-action--delete"
+                    aria-label={`Delete ${entry.name}`}
+                    title="Delete"
+                    disabled={operationBusy}
+                    on:click={() => void deleteEntry(entry)}
+                  ><span class="file-action-icon file-action-icon--delete" aria-hidden="true">×</span></button>
+                </div>
+              </div>
             {/each}
           {/if}
         </div>
@@ -459,6 +960,10 @@
     border: 1px solid var(--synex-border-default);
     border-radius: 15px;
     background: var(--synex-bg-surface);
+  }
+
+  .files-upload-input {
+    display: none;
   }
 
   .files-head {
@@ -509,7 +1014,7 @@
     gap: var(--synex-space-2);
   }
 
-  .files-plus,
+  .files-create-toggle,
   .files-session-toggle,
   .files-search-toggle {
     display: inline-flex;
@@ -517,40 +1022,153 @@
     justify-content: center;
     width: 42px;
     height: 40px;
-    border: 1px solid var(--synex-border-default);
+    border: 1px solid var(--synex-border-strong);
     border-radius: 8px;
-    color: var(--synex-text-muted);
+    color: var(--synex-border-strong);
     font-size: 23px;
     line-height: 1;
   }
 
-  .files-plus {
+  .file-action:hover:not(:disabled) {
+    background: var(--synex-bg-hover);
+    box-shadow: 0 0 0 1px var(--synex-ring-off);
+  }
+
+  .files-create-toggle:active:not(:disabled),
+  .files-session-toggle:active:not(:disabled),
+  .files-search-toggle:active:not(:disabled),
+  .file-action:active:not(:disabled) {
+    border-color: var(--synex-accent-pressed);
+    background: var(--synex-bg-active);
+    color: var(--synex-accent);
+  }
+
+  .files-create-toggle:hover:not(:disabled),
+  .files-session-toggle:hover:not(:disabled),
+  .files-search-toggle:hover:not(:disabled),
+  .files-create-toggle[aria-expanded='true'],
+  .files-session-toggle[aria-expanded='true'],
+  .files-search-toggle[aria-expanded='true'],
+  .files-create-toggle:focus-visible,
+  .files-session-toggle:focus-visible,
+  .files-search-toggle:focus-visible {
     border-color: var(--synex-accent);
     color: var(--synex-accent);
   }
 
-  .files-plus:disabled {
+  .files-create-toggle:disabled,
+  .files-session-toggle:disabled,
+  .files-search-toggle:disabled,
+  .file-action:disabled {
     cursor: default;
-    opacity: 1;
+    opacity: 0.45;
   }
 
-  .files-session-toggle:hover {
-    border-color: var(--synex-accent);
-    color: var(--synex-accent);
-  }
-
-  .files-search-toggle {
-    border-color: var(--synex-accent);
-  }
-
-  .files-search-toggle img {
+  .files-search-icon {
     display: block;
     width: 25px;
     height: 25px;
+    background-color: currentColor;
+    transition: background-color var(--synex-motion-fast) var(--synex-motion-ease);
+    -webkit-mask: url('/icons/search.svg') center / contain no-repeat;
+    mask: url('/icons/search.svg') center / contain no-repeat;
   }
 
   .session-picker {
     position: relative;
+  }
+
+  .create-picker {
+    position: relative;
+  }
+
+  .files-create-menu {
+    position: absolute;
+    z-index: 5;
+    top: calc(100% + 6px);
+    right: 0;
+    display: flex;
+    min-width: 190px;
+    flex-direction: column;
+    gap: 4px;
+    padding: 7px;
+    border: 1px solid var(--synex-border-default);
+    border-radius: 8px;
+    background: var(--synex-bg-surface);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  }
+
+  .files-create-menu > button,
+  .create-folder-actions button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    color: var(--synex-text-secondary);
+    text-align: left;
+  }
+
+  .create-menu-icon {
+    display: block;
+    flex: 0 0 auto;
+    background: var(--synex-border-strong);
+  }
+
+  .create-menu-icon--folder {
+    width: 22px;
+    height: 16px;
+    -webkit-mask: url('/icons/sftp/entries/files+folder/folder.svg') center / contain no-repeat;
+    mask: url('/icons/sftp/entries/files+folder/folder.svg') center / contain no-repeat;
+  }
+
+  .create-menu-icon--upload {
+    width: 17px;
+    height: 20px;
+    -webkit-mask: url('/icons/sftp/actions/Icon/Upload.svg') center / contain no-repeat;
+    mask: url('/icons/sftp/actions/Icon/Upload.svg') center / contain no-repeat;
+  }
+
+  .files-create-menu > button:hover:not(:disabled),
+  .create-folder-actions button:hover:not(:disabled) {
+    background: var(--synex-bg-hover);
+    color: var(--synex-accent);
+  }
+
+  .files-create-menu button:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  .create-folder-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .create-folder-form input {
+    min-width: 0;
+    padding: 8px 9px;
+    border: 1px solid var(--synex-border-default);
+    border-radius: 5px;
+    outline: none;
+    background: var(--synex-bg-app);
+    color: var(--synex-text-primary);
+  }
+
+  .create-folder-form input:focus {
+    border-color: var(--synex-accent);
+  }
+
+  .create-folder-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+
+  .create-folder-actions button:first-child {
+    background: var(--synex-accent);
+    color: var(--synex-accent-on);
   }
 
   .session-menu {
@@ -643,6 +1261,88 @@
     color: var(--synex-text-secondary);
   }
 
+  .transfer-progress,
+  .transfer-list {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    gap: 7px;
+    margin: var(--synex-space-3) var(--synex-space-4) 0;
+    padding: 9px 12px;
+    border: 1px solid var(--synex-border-default);
+    border-radius: var(--synex-radius-sm);
+    background: var(--synex-bg-app);
+  }
+
+  .transfer-item {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .transfer-progress-label {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+    color: var(--synex-text-secondary);
+    font-size: 12px;
+  }
+
+  .transfer-progress-label img {
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+    object-fit: contain;
+  }
+
+  .transfer-progress-label span:first-of-type {
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .transfer-scale {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr) 36px;
+    align-items: center;
+    gap: 8px;
+    color: var(--synex-text-muted);
+    font-size: 11px;
+  }
+
+  .transfer-scale span:last-child {
+    text-align: right;
+  }
+
+  .transfer-scale progress {
+    display: block;
+    width: 100%;
+    height: 5px;
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--synex-radius-full);
+    background: var(--synex-border-default);
+    color: var(--synex-accent);
+    accent-color: var(--synex-accent);
+  }
+
+  .transfer-scale progress::-webkit-progress-bar {
+    border-radius: var(--synex-radius-full);
+    background: var(--synex-border-default);
+  }
+
+  .transfer-scale progress::-webkit-progress-value {
+    border-radius: var(--synex-radius-full);
+    background: var(--synex-accent);
+  }
+
+  .transfer-scale progress::-moz-progress-bar {
+    border-radius: var(--synex-radius-full);
+    background: var(--synex-accent);
+  }
+
   .files-browser {
     display: grid;
     flex: 1 1 auto;
@@ -705,6 +1405,7 @@
   }
 
   .files-table {
+    position: relative;
     min-width: 0;
     overflow: auto;
   }
@@ -712,7 +1413,7 @@
   .files-table-head,
   .file-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 170px;
+    grid-template-columns: minmax(0, 1fr) 110px 150px;
     align-items: center;
     gap: var(--synex-space-4);
     padding: 0 44px;
@@ -732,13 +1433,46 @@
     width: 100%;
     min-height: 39px;
     color: var(--synex-text-primary);
-    text-align: left;
     font-size: 16px;
   }
 
   .file-row:hover,
   .file-row--selected {
     background: var(--synex-bg-hover);
+  }
+
+  .file-open {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    overflow: hidden;
+    color: inherit;
+    text-align: left;
+  }
+
+  .entry-icon {
+    display: block;
+    flex: 0 0 auto;
+    background: var(--synex-border-strong);
+  }
+
+  .entry-icon--folder {
+    width: 24px;
+    height: 18px;
+    -webkit-mask: url('/icons/sftp/entries/files+folder/folder.svg') center / contain no-repeat;
+    mask: url('/icons/sftp/entries/files+folder/folder.svg') center / contain no-repeat;
+  }
+
+  .entry-icon--file {
+    width: 18px;
+    height: 22px;
+    -webkit-mask: url('/icons/sftp/entries/files+folder/file.svg') center / contain no-repeat;
+    mask: url('/icons/sftp/entries/files+folder/file.svg') center / contain no-repeat;
+  }
+
+  .file-open:hover {
+    color: var(--synex-accent);
   }
 
   .file-name {
@@ -748,8 +1482,158 @@
   }
 
   .file-size {
-    text-align: left;
+    color: var(--synex-text-secondary);
     white-space: nowrap;
+  }
+
+  .file-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 2px;
+  }
+
+  .file-action {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: var(--synex-text-muted);
+  }
+
+  .file-action:hover:not(:disabled) {
+    border-color: var(--synex-border-default);
+    color: var(--synex-accent);
+  }
+
+  .file-action-icon {
+    display: block;
+    width: 20px;
+    height: 20px;
+    background: currentColor;
+  }
+
+  .file-action-icon--download {
+    -webkit-mask: url('/icons/sftp/actions/Icon/Download.svg') center / contain no-repeat;
+    mask: url('/icons/sftp/actions/Icon/Download.svg') center / contain no-repeat;
+  }
+
+  .file-action--rename {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .file-action--rename:hover:not(:disabled),
+  .file-action--rename:active:not(:disabled) {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .rename-state {
+    display: none;
+    width: 32px;
+    height: 32px;
+    object-fit: contain;
+  }
+
+  .rename-state--default {
+    display: block;
+  }
+
+  .file-action--rename:hover:not(:disabled) .rename-state--default,
+  .file-action--rename:active:not(:disabled) .rename-state--default,
+  .file-action--rename:disabled .rename-state--default {
+    display: none;
+  }
+
+  .file-action--rename:hover:not(:disabled) .rename-state--hover {
+    display: block;
+  }
+
+  .file-action--rename:active:not(:disabled) .rename-state--hover,
+  .file-action--rename:disabled .rename-state--hover {
+    display: none;
+  }
+
+  .file-action--rename:active:not(:disabled) .rename-state--pressed {
+    display: block;
+  }
+
+  .file-action--rename:disabled .rename-state--disabled {
+    display: block;
+  }
+
+  .file-action--rename:disabled {
+    opacity: 1;
+  }
+
+  .file-action-icon--delete {
+    width: auto;
+    height: auto;
+    background: transparent;
+    font-size: 22px;
+    line-height: 1;
+  }
+
+  .file-action--delete:hover:not(:disabled) {
+    border-color: var(--synex-danger);
+    color: var(--synex-danger-fg);
+  }
+
+  .file-rename-form {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .file-rename-form input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 5px 8px;
+    border: 1px solid var(--synex-accent);
+    border-radius: 5px;
+    outline: none;
+    background: var(--synex-bg-app);
+    color: var(--synex-text-primary);
+    font: inherit;
+  }
+
+  .file-rename-form button {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    color: var(--synex-accent);
+  }
+
+  .file-rename-form button:hover {
+    background: var(--synex-bg-hover);
+  }
+
+  .files-drop-overlay {
+    position: absolute;
+    z-index: 2;
+    inset: 5px;
+    display: grid;
+    place-items: center;
+    border: 2px dashed var(--synex-accent);
+    border-radius: var(--synex-radius-md);
+    background: rgba(14, 17, 23, 0.92);
+    color: var(--synex-accent);
+    font-size: 18px;
+    font-weight: 600;
+    pointer-events: none;
+  }
+
+  .files-table--drag-active {
+    background: var(--synex-bg-hover);
   }
 
   .files-message {
@@ -813,8 +1697,18 @@
 
     .files-table-head,
     .file-row {
-      grid-template-columns: minmax(0, 1fr) 75px;
+      grid-template-columns: minmax(0, 1fr) 55px 112px;
       padding: 0 var(--synex-space-3);
     }
+
+    .files-actions-heading {
+      overflow: hidden;
+      font-size: 10px;
+    }
+
+    .file-actions {
+      gap: 0;
+    }
+
   }
 </style>
