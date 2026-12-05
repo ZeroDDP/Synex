@@ -58,7 +58,7 @@ bash packaging/macos/build.sh --from-core   # macOS: worker built for the host C
 With PowerShell 7 `pwsh packaging\windows\build.ps1` works too. `-NoInstaller` skips the
 Windows installer.
 
-To include an external plugin host, pass `--plugin-host /path/to/synex_plugin_host` to `build.py` or to the platform builder. Supply a native executable for the build target. The build smoke test checks that the packaged host returns its plugin registry. Set `SYNEX_PLUGIN_HOST_PATH` to override the bundled location at runtime. The 0.7.0 release matrix uses the default build without an external host.
+To include an external plugin host, pass `--plugin-host /path/to/synex_plugin_host` to `build.py` or to the platform builder. Supply a native executable for the build target. The build smoke test checks that the packaged host returns its plugin registry. Set `SYNEX_PLUGIN_HOST_PATH` to override the bundled location at runtime. The 0.8.0 release matrix uses the default build without an external host.
 
 ## What a build does
 
@@ -70,6 +70,7 @@ To include an external plugin host, pass `--plugin-host /path/to/synex_plugin_ho
    for `/api/health` with the bundled worker running and checks that `/` serves the UI.
    Release builds also run Chromium against the same bundle on two ports. The check waits for
    the UI's alerts response and WebSocket greeting, then reads `/api/health` in the page.
+   It then opens Files, verifies the empty SSH session list and waits for **Add new server** on the fresh profile.
 5. Packs the archive and its SHA-256.
 
 Options of `build.py` go after the builder's own ones: `--clean` (fresh `npm ci`),

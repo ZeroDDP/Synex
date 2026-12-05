@@ -7,6 +7,14 @@ for Windows, Linux and macOS.
 
 [Русская версия](CHANGELOG.ru.md)
 
+## [0.8.0] - 2026-12-06
+
+- Files can create folders, accept uploads from the picker or by drag and drop, download files, rename entries and confirm deletion. The screen shows transfer progress. [PR #81](https://github.com/ZeroDDP/Synex/pull/81)
+- SFTP preserves the previous file when a replacement move or copy fails. A copy appears at its destination after the copy completes. A download with overwrite disabled preserves a local file created while it was queued or running.
+- Fixed folder creation and uploads inside linked directories. Downloads through file links use the downloaded byte count. Files info returns 404 for closed SSH sessions.
+- Search follows a linked starting directory and honors the exact file size limit for content searches. Local searches check the deadline even when no entries match.
+- The packaged UI smoke check opens Files on both test ports and verifies the SSH session list response.
+
 ## [0.7.0] - 2026-12-04
 
 - Added transitions for navigation, menus and status changes with system reduced-motion support. [PR #78](https://github.com/ZeroDDP/Synex/pull/78)

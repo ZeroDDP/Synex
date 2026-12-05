@@ -25,7 +25,15 @@ async function probe(origin, expectedVersion) {
     });
     assert.equal(health.status, 'ok');
     assert.equal(health.worker.connected, true);
-    console.log('Browser OK:', origin, '/api/health, /api/alerts and /ws hello');
+    const [sessions] = await Promise.all([
+      page.waitForResponse(r => r.url() === origin + '/api/ssh/sessions'),
+      page.getByRole('button', { name: 'Files', exact: true }).click(),
+    ]);
+    assert.equal(sessions.status(), 200);
+    assert.deepEqual(await sessions.json(), []);
+    await page.getByRole('region', { name: 'Files', exact: true })
+      .getByRole('button', { name: 'Add new server' }).waitFor();
+    console.log('Browser OK:', origin, '/api/health, /api/alerts, /ws hello and Files');
   } finally {
     await browser.close();
   }

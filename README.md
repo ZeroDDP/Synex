@@ -20,16 +20,16 @@ SSH terminal, live monitoring, Docker, SFTP and git deploys in a single desktop 
   <sub>Windows · Linux · macOS</sub>
 </p>
 
-<!-- TODO(screenshots): главный скриншот или GIF (10–15 с: подключение → живые графики), до 5 МБ
-<img src="docs/screenshots/hero.gif" alt="Synex: connecting to a server and watching live metrics" width="100%">
--->
-
 [Features](#features) · [Architecture](#architecture) · [Quick start](#quick-start) · [Configuration](#configuration) · [Development](#development) · [Roadmap](#roadmap) · [Team](#team)
 
 </div>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/ZeroDDP/Synex/main/packaging/assets/synex.webp" alt="Synex demo" width="640">
+  <a href="docs/media/synex-overview-large.gif?raw=true">
+    <img src="docs/media/synex-overview.gif" alt="Synex demo showing the dashboard, Docker, the terminal and the Files screen" width="720">
+  </a>
+  <br>
+  <sub><a href="docs/media/synex-overview-large.gif?raw=true">Open the 960 × 540 animation</a></sub>
 </p>
 
 ---
@@ -48,8 +48,8 @@ workspace, and every part of it is a plugin you can switch on or off while the a
 | 📈 | **Monitoring** | CPU, RAM, disks, network and GPU of every connected server, streamed to the UI twice a second, with avg / min / max over a window | ✅ | ✅ |
 | 🔔 | **Alerts** | CPU, memory, disk, GPU temperature and "server does not respond" thresholds for every connected server, with history and acknowledgement | ✅ | 🚧 |
 | 📜 | **Logs** | systemd journal with filters by unit, level, time and text, log files from `/var/log`, both live | ✅ | 🚧 |
-| 🐳 | **Docker** | Containers on the server: list, start, stop, restart, remove, read logs and follow them live | ✅ | ✅ |
-| 📁 | **Files** | Two-pane SFTP manager: browse, upload and download files and whole folders, SHA-256 verification, progress and cancel | ✅ | ✅ |
+| 🐳 | **Docker** | Container actions and recent logs. Live logs are available through the WebSocket API | ✅ | 🚧 |
+| 📁 | **Files** | Remote directory tree, search, folder creation and file actions. The API also supports a local pane and folder transfers | ✅ | 🚧 |
 | 🚀 | **Git** | Repositories on the server: status, history, fetch, fast-forward pull and deploy with your own command | ✅ | 🚧 |
 | 🧩 | **Plugins** | Every module is a plugin: enable or disable it at runtime, the choice survives a restart | ✅ | — |
 
@@ -244,19 +244,17 @@ into `main` with green checks. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <!-- TODO(release): ссылка на CHANGELOG или страницу релизов после v1.0.0-rc1 -->
 
-### Team status for 0.7.0
+### Team status for 0.8.0
 
-Frontend added transitions to navigation, menus and status changes, following the system's reduced-motion preference. The current Terminal screen uses command mode. [PR #78](https://github.com/ZeroDDP/Synex/pull/78)
+Files can create a folder, upload multiple files in sequence, download a file, rename entries and delete them. Deleting a folder prompts for confirmation before removing its contents. Backend now supports writing through a directory link and downloading through a file link. [Files UI in PR #81](https://github.com/ZeroDDP/Synex/pull/81) · [Changelog](CHANGELOG.md)
 
-See the [changelog](CHANGELOG.md) for all changes in this release.
-
-| Team | Implemented | Open |
+| Team | Available | Next steps |
 |---|---|---|
-| Backend | WebSocket PTY, native SSH key picker API, external plugin API with a test host, PTY close and cleanup, Docker log resume by cursor, optional plugin-host packaging and OpenAPI examples | Accept PTY with the UI, add streaming for system and file logs when Core supports it, test with the real plugin host |
-| Core | Interactive PTY and event streaming, Docker Engine over SSH, SFTP and worker-side cancellation | Stream regular SSH command output, add the plugin host, reuse SFTP channels, expose link target metadata, preserve UTF-8 across Docker log chunks, build for musl |
-| Frontend | Separate SSH profiles by username, updated Dashboard cards and reduced-motion-aware transitions | Connect xterm to PTY and Browse to the native picker, add live Docker logs, a Git screen and external plugin installation |
-| Design | Dashboard and transition changes shipped with Frontend | Review transitions with and without reduced motion, specify PTY states and controls, and review plugin permissions, empty states and errors |
-| Release | 0.6.5 shipped on all four targets. A packaged Windows upgrade to 0.7.0 preserved settings, a stored key and a saved SSH connection | Verify the 0.7.0 matrix, native dialogs, Linux and macOS upgrades, Developer ID signing and notarization |
+| Backend | SFTP replacement and search fixes, PTY WebSocket, native SSH key picker API and external plugin API with a test host | Accept PTY with xterm, connect system and file log streaming after Core support lands, test the real plugin host |
+| Core | SSH, SFTP, PTY, cancellation and Docker over SSH | Deliver the plugin host, stream ordinary SSH commands, reuse SFTP channels and expose link target types. Preserve UTF-8 across Docker chunks and build for musl |
+| Frontend | File actions, session selection, picker and drop uploads, transfer progress | Handle stale results when switching sessions or folders. Connect xterm, Browse and live Docker logs. Add Git and external plugin screens |
+| Design | Files includes action icons and button states | Review keyboard use, delete confirmation, errors and transfer progress. Specify PTY and plugin permission states |
+| Release | 0.7.0 shipped for four targets. The packaged Windows 0.8.0 Files flow passed in Chromium with OpenSSH | Check the 0.8.0 matrix, native dialogs, and Linux and macOS upgrades with existing data. Configure Developer ID and notarization |
 
 ## Team status for 0.4.0
 
