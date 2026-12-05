@@ -173,11 +173,10 @@ def remote_command(directory: str, query: SearchQuery) -> str:
     if query.pattern:
         tests.append(f"-iname {shlex.quote(query.pattern)}")
     if query.contains:
-        max_kb = max(1, settings.SFTP_SEARCH_MAX_FILE // 1024)
-        tests.append(f"-size -{max_kb}k")
+        tests.append(f"-size -{settings.SFTP_SEARCH_MAX_FILE + 1}c")
     test = " ".join(tests)
     head = f"head -n {query.limit + 1}"
-    find = f'find "$p" -mindepth 1 -maxdepth {query.max_depth} \\( {prune} \\) -prune -o'
+    find = f'find -H "$p" -mindepth 1 -maxdepth {query.max_depth} \\( {prune} \\) -prune -o'
     if query.contains:
         grep = f"grep -l -I -i -F -e {shlex.quote(query.contains)}"
         found_gnu = f"{find} {test} -exec {grep} {{}} + | {head}"
@@ -285,9 +284,6 @@ def search_local(directory: str | None, query: SearchQuery) -> SearchResult:
             result.entries.pop()
             result.truncated = True
             break
-        if _clock() > deadline:
-            result.timed_out = True
-            break
     result.elapsed_ms = round((_clock() - started) * 1000)
     return result
 
@@ -312,6 +308,9 @@ def _walk(
             except OSError:
                 continue
             for item in items:
+                if _clock() > deadline:
+                    result.timed_out = True
+                    return
                 if not query.hidden and _hidden(item):
                     continue
                 yield item

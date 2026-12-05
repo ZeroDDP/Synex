@@ -540,7 +540,7 @@ class DownloadFolder(FolderJob):
         if not self.merge:
             return  # файл уже под своим именем во временной папке
         try:
-            local.replace(item.work, item.final)
+            local.replace(item.work, item.final, overwrite=item.replace)
         except (SftpLocalError, SftpLocalPermissionError, SftpLocalExistsError) as e:
             await self._discard(item.work)
             self._drop(item.file, e.detail)

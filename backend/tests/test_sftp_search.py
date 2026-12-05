@@ -97,6 +97,16 @@ def test_local_search_limits(tmp_path: Path, monkeypatch):
     assert len(result.entries) < 5  # найденное до остановки отдаётся
 
 
+def test_local_search_times_out_without_matches(tmp_path: Path, monkeypatch):
+    for index in range(10):
+        (tmp_path / str(index)).touch()
+    ticks = iter(range(100))
+    monkeypatch.setattr(search, "_clock", lambda: next(ticks))
+    monkeypatch.setattr(settings, "SFTP_SEARCH_TIMEOUT", 3)
+    result = search.search_local(str(tmp_path), search.SearchQuery(name="missing"))
+    assert result.timed_out and result.entries == []
+
+
 async def test_local_search_api(tmp_path: Path, missing_socket_path):
     root = make_tree(tmp_path / "tree")
     async with plugin_rig(tmp_path, missing_socket_path, ["sftp"], {}) as rig:
@@ -181,6 +191,23 @@ async def test_server_search(shell_rig: PluginRig, tmp_path: Path):
 
     # Поиск шёл в своём SSH-подключении и закрыл его
     assert shell_rig.manager.companions(shell_rig.session_id) == []
+
+
+@needs_sh
+@needs_timeout_utility
+async def test_search_from_a_linked_directory(shell_rig: PluginRig, tmp_path: Path, monkeypatch):
+    root = make_tree(tmp_path / "tree")
+    start = tmp_path / "alias"
+    start.symlink_to(root, target_is_directory=True)
+    (root / "nested-link").symlink_to(root, target_is_directory=True)
+    monkeypatch.setattr(settings, "SFTP_SEARCH_MAX_FILE", 12)
+    (root / "too-big").write_bytes(b"Hello World!!")
+    response = await shell_rig.api.get(
+        f"/api/sftp/sessions/{shell_rig.session_id}/search",
+        params={"path": str(start), "contains": "hello"},
+    )
+    assert response.status_code == 200, response.text
+    assert [entry["path"] for entry in response.json()["entries"]] == [str(start / "a/nginx.conf")]
 
 
 @needs_sh
