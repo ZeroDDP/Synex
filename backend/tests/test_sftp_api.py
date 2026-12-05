@@ -42,6 +42,14 @@ async def test_info(files: Files):
     assert len(files.requests("ssh_exec")) == calls
 
 
+async def test_info_after_session_closes(files: Files):
+    assert (await files.rig.api.get(f"{files.base}/info")).status_code == 200
+    closed = await files.rig.api.delete(f"/api/ssh/sessions/{files.rig.session_id}")
+    closed.raise_for_status()
+    response = await files.rig.api.get(f"{files.base}/info")
+    assert (response.status_code, response.json()["error"]) == (404, "ssh_session_not_found")
+
+
 async def test_list_home_sorts_and_describes_entries(files: Files):
     files.put("~/b.txt", b"12345")
     files.put("~/A.txt", b"")
@@ -251,6 +259,53 @@ async def test_move_failure_without_reason_from_the_worker(files: Files):
     assert "refused to move" in response.json()["detail"]
 
 
+@pytest.mark.parametrize("operation", ["move", "copy"])
+async def test_failed_replacement_preserves_both_files(files: Files, operation: str):
+    source = files.put("~/source", b"new")
+    target = files.put("~/target", b"keep")
+
+    def fail(action: str, payload: dict) -> str | None:
+        if action == "sftp_move_file" and payload["destination_path"] == f"{HOME}/target":
+            if not payload["remote_path"].endswith(".previous"):
+                return "Failed to rename"
+        return None
+
+    files.rig.worker.sftp_fail_if = fail
+    response = await files.rig.api.post(
+        f"{files.base}/{operation}",
+        json={"source": "source", "target": "target", "overwrite": True},
+    )
+    assert response.status_code == 502
+    assert source.read_bytes() == b"new"
+    assert target.read_bytes() == b"keep"
+    assert set(target.parent.iterdir()) == {source, target}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need developer mode on Windows")
+async def test_files_actions_in_linked_directory(files: Files):
+    files.server("~/real").mkdir()
+    link = files.server("~/alias")
+    link.symlink_to("real", target_is_directory=True)
+    made = await files.rig.api.post(f"{files.base}/mkdir", json={"path": "alias/sub"})
+    assert made.status_code == 201, made.text
+
+    data = b"contents of the target"
+    upload = await files.rig.api.post(
+        f"{files.base}/upload", params={"path": "alias", "name": "item"}, content=data
+    )
+    assert upload.status_code == 201, upload.text
+    assert files.server("~/real/item").read_bytes() == data
+    assert link.is_symlink()
+
+    files.server("~/shortcut").symlink_to("real/item")
+    download = await files.rig.api.get(f"{files.base}/download", params={"path": "shortcut"})
+    assert download.status_code == 200 and download.content == data
+    transfer = (
+        await files.rig.api.get(f"/api/sftp/transfers/{download.headers[TRANSFER_ID_HEADER]}")
+    ).json()
+    assert transfer["bytes_done"] == transfer["bytes_total"] == len(data)
+
+
 async def test_copy_files_and_directories(files: Files):
     files.put("~/a.txt", b"a")
     files.put("~/dir/sub/f.txt", b"f")
@@ -445,6 +500,22 @@ async def test_refusals_before_the_transfer_starts(files: Files):
     assert files.server("~/exists.bin").read_bytes() == b"old"
     assert (files.local / "exists.bin").read_bytes() == b"local"
     assert (await files.rig.api.get("/api/sftp/transfers")).json() == []
+
+
+async def test_download_preserves_file_created_after_queueing(files: Files):
+    files.put("~/data", b"from server")
+    target = files.local / "data"
+
+    def create_target(action: str, payload: dict) -> None:
+        if action == "sftp_download_file":
+            target.write_bytes(b"from another process")
+
+    files.rig.worker.sftp_fail_if = create_target
+    transfer = await files.transfer(
+        direction="download", remote_path="data", local_path=str(target), overwrite=False
+    )
+    assert (transfer["status"], transfer["error"]) == ("failed", "sftp_local_exists")
+    assert target.read_bytes() == b"from another process"
 
 
 async def test_overwrite_replaces_only_after_the_transfer(files: Files):

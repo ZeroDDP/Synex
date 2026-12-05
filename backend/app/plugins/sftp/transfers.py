@@ -238,10 +238,10 @@ class TransferManager:
         target = local.target_file(local_path, entry.name, overwrite=overwrite)
         transfer = self._new(
             _new_id(), session_id, "download", source, entry.path,
-            str(target) if source == "path" else None, entry.size,
+            str(target) if source == "path" else None, entry.size if entry.type == "file" else None,
         )  # fmt: skip
         await self._publish_now(transfer)
-        self._start(transfer, self._run_download(transfer, entry, target))
+        self._start(transfer, self._run_download(transfer, entry, target, overwrite=overwrite))
         return transfer
 
     async def _upload_dir(
@@ -547,7 +547,9 @@ class TransferManager:
             await remote.abort_upload(plan)
             raise
 
-    async def _run_download(self, transfer: Transfer, entry: Entry, target: Path) -> None:
+    async def _run_download(
+        self, transfer: Transfer, entry: Entry, target: Path, *, overwrite: bool
+    ) -> None:
         remote = self.remote
         part = local.part_file(target, transfer.id)
         asked = False  # воркер получил запрос и может создать файл и после отмены
@@ -563,11 +565,14 @@ class TransferManager:
             self._check_cancel(transfer)
             await self._set_status(transfer, "verifying")
             local_hash = await asyncio.to_thread(_sha256, part)
-            await self._verify(
-                transfer, _sync_size(part), local_hash, transfer.session_id, entry.path
-            )
+            size = _sync_size(part)
+            await self._verify(transfer, size, local_hash, transfer.session_id, entry.path)
+            if transfer.bytes_total is None and size is not None:
+                # lstat reports the size of the link itself. Count the downloaded target bytes.
+                transfer.bytes_total = size
+                transfer.advance(size)
             self._check_cancel(transfer)
-            local.replace(part, target)
+            local.replace(part, target, overwrite=overwrite)
         except BaseException:
             await self._close_companion(transfer)
             await self.remove_local(part, late=asked)

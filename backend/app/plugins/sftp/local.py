@@ -5,6 +5,8 @@ macOS), только абсолютные; "~" это домашняя папк�
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import os
 import shutil
 import stat
@@ -283,7 +285,7 @@ def target_file(path: str, remote_name: str, *, overwrite: bool) -> Path:
         target = target / remote_name
     if target.is_dir():
         raise SftpIsADirectoryError(f"{target} is a folder on this computer")
-    if target.exists() and not overwrite:
+    if (target.exists() or target.is_symlink()) and not overwrite:
         raise SftpLocalExistsError(
             f"{target} already exists on this computer (pass overwrite=true to replace it)"
         )
@@ -409,9 +411,39 @@ def part_file(target: Path, tag: str) -> Path:
     return target.with_name(f"{target.name}.{tag}{PART_SUFFIX}")
 
 
-def replace(part: Path, target: Path) -> None:
+def _install_new_file(part: Path, target: Path) -> None:
+    if os.name == "nt":
+        os.rename(part, target)  # Windows refuses an existing destination.
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dst = os.fsencode(part), os.fsencode(target)
+    if sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        result = libc.renamex_np(src, dst, 4)  # RENAME_EXCL
+    elif sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        result = libc.renameat2(-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    else:
+        result = None
+    if result == 0:
+        return
+    if result is not None:
+        error = ctypes.get_errno()
+        if error not in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP):
+            raise OSError(error, os.strerror(error), target)
+    # Older filesystems can still publish a verified file exclusively via a hard link.
+    os.link(part, target)
+    remove_file(part)
+
+
+def replace(part: Path, target: Path, *, overwrite: bool = True) -> None:
     try:
-        os.replace(part, target)
+        if overwrite:
+            os.replace(part, target)
+        else:
+            _install_new_file(part, target)
+    except FileExistsError:
+        raise SftpLocalExistsError(
+            f"{target} appeared on this computer during the transfer"
+        ) from None
     except PermissionError:
         raise SftpLocalPermissionError(
             f"Cannot replace {target}: no permission or the file is open in another program"

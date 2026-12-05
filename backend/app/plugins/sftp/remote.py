@@ -37,6 +37,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
+from uuid import uuid4
 
 import structlog
 
@@ -185,10 +186,10 @@ class RemoteFS:
     # ---------------------------------------------------------------- server
 
     async def info(self, session_id: str) -> ServerInfo:
+        session = self.manager.get(session_id)
         cached = self._cache.setdefault(session_id, _SessionCache())
         if cached.info is not None:
             return cached.info
-        session = self.manager.get(session_id)
         # Служебная команда выполняется из домашней папки: pwd это она
         result = await self.manager.run_service(
             session_id, "pwd", timeout=settings.SFTP_TIMEOUT, name="sftp"
@@ -226,11 +227,9 @@ class RemoteFS:
 
     async def stat(self, session_id: str, path: str | None) -> Entry:
         target = await self.normalize(session_id, path)
-        entry = await self._find(session_id, target)
+        entry = await self._find_probed(session_id, target)
         if entry is None:
             raise SftpNotFoundError(f"{target} not found")
-        if entry.type == "link":
-            (entry,) = await self._probe_links(session_id, [entry])
         return entry
 
     # ------------------------------------------------------------ operations
@@ -243,7 +242,7 @@ class RemoteFS:
         missing = [target]
         cursor = paths.parent(target)
         while cursor is not None:
-            entry = await self._find(session_id, cursor)
+            entry = await self._find_probed(session_id, cursor)
             if entry is not None:
                 if not entry.is_dir:
                     raise SftpNotADirectoryError(f"{cursor} is not a directory")
@@ -285,14 +284,13 @@ class RemoteFS:
         src, dst = paths.normalize(source, info.home), paths.normalize(target, info.home)
         if paths.is_protected(src, info.home):
             raise SftpProtectedPathError(f"{src} cannot be moved")
-        entry = await self._prepare_target(session_id, src, dst, overwrite=overwrite)
+        entry, replace_target = await self._prepare_target(
+            session_id, src, dst, overwrite=overwrite
+        )
         if entry.type == "dir" and paths.is_inside(dst, src):
             raise SftpBadPathError(f"Cannot move {src} into itself")
-        await self._free_target(session_id, dst, overwrite=overwrite)
         try:
-            await self._call(
-                session_id, "sftp_move_file", {"remote_path": src, "destination_path": dst}
-            )
+            await self.put_in_place(session_id, src, dst, replace=replace_target, companion=None)
         except SftpCommandError as e:
             raise SftpCommandError(f"The server refused to move {src} to {dst}{e.reason}") from e
         return await self.stat(session_id, dst)
@@ -300,10 +298,26 @@ class RemoteFS:
     async def copy(self, session_id: str, source: str, target: str, *, overwrite: bool) -> Entry:
         info = await self.info(session_id)
         src, dst = paths.normalize(source, info.home), paths.normalize(target, info.home)
-        entry = await self._prepare_target(session_id, src, dst, overwrite=overwrite)
+        entry, replace_target = await self._prepare_target(
+            session_id, src, dst, overwrite=overwrite
+        )
         if entry.is_dir and paths.is_inside(dst, src):
             raise SftpBadPathError(f"Cannot copy {src} into itself")
-        await self._free_target(session_id, dst, overwrite=overwrite)
+        stage = paths.join(paths.parent(dst) or "/", f".synex-{uuid4().hex}.part")
+        await self.make_dir(session_id, stage, None)
+        copied = paths.join(stage, "copy")
+        try:
+            await self._copy_to(session_id, entry, copied)
+            if await self._find(session_id, copied) is None:
+                raise SftpCommandError(f"The server did not copy {src} to {dst}")
+            await self.put_in_place(session_id, copied, dst, replace=replace_target, companion=None)
+        finally:
+            # The worker may have left an incomplete copy inside our staging directory.
+            await self.discard(session_id, stage, folder=True)
+        return await self.stat(session_id, dst)
+
+    async def _copy_to(self, session_id: str, entry: Entry, dst: str) -> None:
+        src = entry.path
         if entry.type == "dir":
             command = f"cp -R -- {shlex.quote(src)} {shlex.quote(dst)}"
             result = await self.manager.run_service(
@@ -322,10 +336,6 @@ class RemoteFS:
                 {"remote_path": src, "destination_path": dst},
                 long=True,
             )
-        copied = await self._find(session_id, dst)
-        if copied is None:  # воркер потерял код возврата cp: проверяем результат сами
-            raise SftpCommandError(f"The server did not copy {src} to {dst}")
-        return await self.stat(session_id, dst)
 
     # -------------------------------------------------------------- transfers
 
@@ -337,10 +347,12 @@ class RemoteFS:
         «в неё под тем же именем»."""
         home = (await self.info(session_id)).home
         target = paths.normalize(remote_path, home)
-        existing = await self._find(session_id, target)
+        existing = await self._find_probed(session_id, target)
         if remote_path.endswith("/") or (existing is not None and existing.is_dir):
             if existing is None:
                 raise SftpNotFoundError(f"Directory {target} not found")
+            if not existing.is_dir and existing.type != "link":
+                raise SftpNotADirectoryError(f"{target} is not a directory")
             target = paths.join(target, local_name)
             existing = await self._find(session_id, target)
         if existing is not None:
@@ -665,12 +677,16 @@ class RemoteFS:
         уже на месте; если поставить новый не вышло, прежний возвращается."""
         previous: str | None = None
         if replace:
-            previous = temp + ".previous"
+            previous = paths.join(paths.parent(target) or "/", f".synex-{uuid4().hex}.previous")
             try:
                 await self.rename(session_id, target, previous, companion)
             except SftpNotFoundError:
                 previous = None  # прежний файл за время передачи убрали
         try:
+            if previous is not None:
+                saved = await self._find(session_id, previous, companion=companion)
+                if saved is not None and saved.type == "dir":
+                    raise SftpIsADirectoryError(f"{target} became a directory")
             await self.rename(session_id, temp, target, companion)
         except BaseException:  # и отмена: прежний файл не должен остаться в стороне
             if previous is not None:
@@ -804,18 +820,20 @@ class RemoteFS:
             entries.append(_entry(item, name, paths.join(path, name)))
         return entries
 
-    async def _find(self, session_id: str, path: str) -> Entry | None:
+    async def _find(
+        self, session_id: str, path: str, *, companion: CompanionSession | None = None
+    ) -> Entry | None:
         """Сведения о path (sftp_stat или строка из списка его папки); None, если его нет."""
         directory = paths.parent(path)
         if directory is None:
             return Entry(name="/", path="/", type="dir")
         if self._stat_supported(session_id) is not False:
             try:
-                return await self._stat(session_id, path)
+                return await self._stat(session_id, path, companion=companion)
             except _NoStatError:
                 pass  # сборка воркера до 2026-11-14: дальше через список папки
         try:
-            entries = await self._list(session_id, directory)
+            entries = await self._list(session_id, directory, companion=companion)
         except (SftpNotFoundError, SftpNotADirectoryError):
             return None
         return next((e for e in entries if e.name == paths.name(path)), None)
@@ -864,7 +882,7 @@ class RemoteFS:
 
     async def _prepare_target(
         self, session_id: str, src: str, dst: str, *, overwrite: bool
-    ) -> Entry:
+    ) -> tuple[Entry, bool]:
         if src == dst:
             raise SftpBadPathError("Source and target are the same")
         entry = await self._find(session_id, src)
@@ -879,11 +897,7 @@ class RemoteFS:
                 raise SftpTargetExistsError(
                     f"{dst} already exists (pass overwrite=true to replace it)"
                 )
-        return entry
-
-    async def _free_target(self, session_id: str, dst: str, *, overwrite: bool) -> None:
-        if overwrite and await self._find(session_id, dst) is not None:
-            await self._call(session_id, "sftp_remove_file", {"remote_path": dst})
+        return entry, existing is not None
 
     async def _remove_tree(
         self,
