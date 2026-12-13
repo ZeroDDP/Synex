@@ -217,7 +217,7 @@ class TransferManager:
             str(file) if source == "path" else None, size,
         )  # fmt: skip
         await self._publish_now(transfer)
-        self._start(transfer, self._run_upload(transfer, plan, file))
+        self._start(transfer, lambda: self._run_upload(transfer, plan, file))
         return transfer
 
     async def download_path(
@@ -241,7 +241,9 @@ class TransferManager:
             str(target) if source == "path" else None, entry.size if entry.type == "file" else None,
         )  # fmt: skip
         await self._publish_now(transfer)
-        self._start(transfer, self._run_download(transfer, entry, target, overwrite=overwrite))
+        self._start(
+            transfer, lambda: self._run_download(transfer, entry, target, overwrite=overwrite)
+        )
         return transfer
 
     async def _upload_dir(
@@ -258,7 +260,7 @@ class TransferManager:
         )
         await self._publish_now(transfer)
         job = UploadFolder(self, transfer, folder, plan)
-        self._start(transfer, job.run(), first="scanning")
+        self._start(transfer, job.run, first="scanning")
         return transfer
 
     async def _download_dir(
@@ -271,7 +273,7 @@ class TransferManager:
         )
         await self._publish_now(transfer)
         job = DownloadFolder(self, transfer, entry.path, target, merge=merge)
-        self._start(transfer, job.run(), first="scanning")
+        self._start(transfer, job.run, first="scanning")
         return transfer
 
     async def wait(self, transfer: Transfer) -> Transfer:
@@ -313,9 +315,9 @@ class TransferManager:
             del self._transfers[transfer.id]
             return transfer
         transfer.cancel_requested = True
-        if transfer.status == "queued" and transfer.task is not None:
-            transfer.task.cancel()
-        elif transfer.companion is not None:
+        if await self.cancel_queued(transfer):
+            return transfer
+        if transfer.companion is not None:
             companion = transfer.companion
             if companion.channel.native_cancel:
                 try:
@@ -331,11 +333,22 @@ class TransferManager:
                 await asyncio.wait_for(asyncio.shield(transfer.task), timeout=5)
         return transfer
 
+    async def cancel_queued(self, transfer: Transfer) -> bool:
+        if transfer.status != "queued":
+            return False
+        if transfer.task is not None:
+            transfer.task.cancel()
+        await self._finish(
+            transfer, "cancelled", "sftp_transfer_cancelled", "The transfer was cancelled"
+        )
+        return True
+
     async def shutdown(self) -> None:
         tasks = [t.task for t in self._transfers.values() if t.task is not None and t.active]
         for transfer in self._transfers.values():
             if transfer.active:
                 transfer.cancel_requested = True
+                await self.cancel_queued(transfer)
                 if transfer.companion is not None:
                     await self.remote.manager.close_companion(transfer.companion)
         for task in (*tasks, *self._background):
@@ -474,9 +487,11 @@ class TransferManager:
         return transfer
 
     def _start(
-        self, transfer: Transfer, work: Awaitable[None], *, first: Status = "running"
+        self, transfer: Transfer, work: Callable[[], Awaitable[None]], *, first: Status = "running"
     ) -> None:
         """first: с какого статуса начинается работа (у папки с обхода)."""
+        if not transfer.active:
+            return
 
         async def queued() -> None:
             queue = self._queues.setdefault(transfer.session_id, LoopLock())
@@ -484,8 +499,6 @@ class TransferManager:
                 async with queue:
                     await self._run(transfer, work, first)
             except asyncio.CancelledError:
-                with contextlib.suppress(Exception):
-                    work.close()  # type: ignore[attr-defined]
                 if transfer.active:
                     await self._finish(
                         transfer, "cancelled", "sftp_transfer_cancelled",
@@ -495,11 +508,13 @@ class TransferManager:
 
         transfer.task = asyncio.ensure_future(queued())
 
-    async def _run(self, transfer: Transfer, work: Awaitable[None], first: Status) -> None:
+    async def _run(
+        self, transfer: Transfer, work: Callable[[], Awaitable[None]], first: Status
+    ) -> None:
         transfer.started_at = _now()
         await self._set_status(transfer, first)
         try:
-            await work
+            await work()
         except asyncio.CancelledError:
             raise
         except TransferStoppedError:
