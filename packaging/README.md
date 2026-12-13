@@ -58,7 +58,7 @@ bash packaging/macos/build.sh --from-core   # macOS: worker built for the host C
 With PowerShell 7 `pwsh packaging\windows\build.ps1` works too. `-NoInstaller` skips the
 Windows installer.
 
-To include an external plugin host, pass `--plugin-host /path/to/synex_plugin_host` to `build.py` or to the platform builder. Supply a native executable for the build target. The build smoke test checks that the packaged host returns its plugin registry. Set `SYNEX_PLUGIN_HOST_PATH` to override the bundled location at runtime. The 0.8.0 release matrix uses the default build without an external host.
+To include an external plugin host, pass `--plugin-host /path/to/synex_plugin_host` to `build.py` or to the platform builder. Supply a native executable for the build target. The build smoke test checks that the packaged host returns its plugin registry. Set `SYNEX_PLUGIN_HOST_PATH` to override the bundled location at runtime. The 0.8.2 release matrix uses the default build without an external host.
 
 ## What a build does
 
@@ -105,6 +105,10 @@ On Linux, `sh install.sh` inside the unpacked folder adds Synex to the applicati
 
 In pywebview, wait for `pywebviewready` or check for `window.pywebview?.api?.choose_ssh_key` when Browse is pressed. The Promise resolves to an absolute path or `null` on cancellation. The bridge is available to the local Synex window and returns only the path. Send it as `key_path` with an optional `passphrase` in the SSH request. A cancelled dialog leaves the current selection in place. If the method is absent, use the existing `input[type=file]`.
 
+## Downloads in the native window
+
+The download button calls `choose_download_path(name)` in the local pywebview window. The system Save dialog returns an absolute path or `null` on cancellation. Files then starts the SFTP transfer to that path and shows its progress. Windows 11 uses DWM for the title bar color. For acceptance, check cancellation, path selection and downloaded bytes in WebView2, GTK/WebKitGTK and macOS WebKit.
+
 ## Memory
 
 [`measure_memory.py`](measure_memory.py) starts a build (or the backend from sources) with
@@ -142,7 +146,7 @@ Linux build 0.1.0 (Ubuntu, x86_64, settle 15 s):
 | 1 SSH session, terminal, live log | 91.9 MB | 5.2 MB | 97.1 MB | 102.0 MB |
 | 5 SSH sessions | 92.0 MB | 5.6 MB | 97.6 MB | 102.5 MB |
 
-The window adds its WebView: measure it on Windows and macOS with `--window`.
+With `--window`, the sampler waits for WebView child processes and writes `memory-<os>-<arch>-window.md`. It reports WebView RSS and USS where available. In-process GUI memory is included in Backend. CI adds the window run on Windows and Linux. macOS and headless reports show backend and worker memory.
 
 ## Releasing
 

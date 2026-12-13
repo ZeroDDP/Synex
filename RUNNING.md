@@ -177,7 +177,9 @@ Ready-made builds for Windows, Linux and macOS and how to build them:
 The UI connects to the `/ws` stream and shows metrics on the Dashboard for servers with an
 open SSH session. Terminal and Files use active SSH sessions. Files queries only the current directory.
 
-In Files, select an active SSH session and open the destination directory. Choose **+ → Create folder** to make a directory or **+ → Upload file** to upload. You can also drop files from your file manager onto the table. Use the row actions to download, rename or delete an entry. The browser or native webview handles saving the download. Uploading an existing name from this screen returns a conflict (HTTP 409). Choose another name to keep both files.
+In Files, select an active SSH session. Use the breadcrumbs or `..` to go up. To upload, choose **+ → Upload file** or drag files from your computer onto the table or a folder row. To move a remote file or directory, drag its row to a destination in the tree, table or breadcrumbs. An existing name returns a conflict (HTTP 409).
+
+The row's download button opens the system Save dialog in the desktop app. Files shows the transfer after you choose a path. Cancel the dialog to leave the transfer unstarted. Choose a different name if the destination already exists. With `--browser`, your browser saves the file.
 
 You can check the backend without the UI:
 

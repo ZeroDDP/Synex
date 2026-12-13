@@ -40,6 +40,8 @@ For navigation and animation changes, check rapid tab switching, keyboard focus 
 
 For Files changes, use a temporary directory on the test server. Create a folder from the **+** menu, upload a file, rename and download it, compare the bytes with the original, then delete the test entry. Regression cases for links and failed replacements live in `tests/test_sftp_api.py`. Search boundary cases live in `tests/test_sftp_search.py`. Both paths are relative to `backend/`.
 
+For drag-and-drop changes, upload onto a specific folder, move a remote entry between directories and navigate with `..`. In the native window, download the file, save it and compare it with the original. When investigating live Docker logs, compare the timestamp, stream and text of each record. Docker can timestamp stdout and stderr records identically.
+
 ## Pre-release
 
 Merge the changes and check the Windows, Linux, macOS Intel and macOS ARM64 matrix. Align `VERSION`, the Python package version and both changelog entries at the commit you tag. Pushing `vX.Y.Z` starts publishing. The release includes the MIT license. Store Apple signing and API keys in GitHub Secrets for the release environment.

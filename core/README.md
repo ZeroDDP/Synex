@@ -15,7 +15,7 @@
 - A command's return code (`exit_code`) comes from the SSH protocol; if the process is killed by a signal it is `128 + signal number`.
 - All errors are returned in the response; the binary must not panic.
 
-Section 10 covers Docker actions. Files in 0.8.0 uses the existing SFTP actions. For a symbolic link, `sftp_stat` reports the size of the link itself. The target type and byte count require separate checks. Section 9 lists the remaining SFTP work.
+Section 10 covers Docker actions. Drag-and-drop uploads and moves in Files 0.8.2 use the existing `sftp_upload_file` and `sftp_move_file` actions. For a symbolic link, `sftp_stat` reports the size of the link itself. The target type and byte count require separate checks. Section 9 lists the remaining SFTP work.
 
 ## 2. Platform support and transport
 
@@ -897,6 +897,8 @@ The probe runs through `ssh_exec` (`test -S`, `test -w`, `command -v docker`), b
 ### 10.4. Live logs (`docker_logs` with `follow: true`)
 
 - Intermediate frames: `status: "progress"` with `stdout` set to JSON `{lines, next_since}` (new lines only).
+
+Docker can timestamp stdout and stderr records identically. `next_since` is a time boundary. Resuming within a set of records that share a timestamp requires a cursor with a position within that set.
 - Final frame: `status: "cancelled"` (stopped by `cancel` with `target_id` equal to the session id) or `status: "ok"` (the daemon closed the stream, e.g. the container stopped).
 - The client must accept several frames with the same `id`.
 

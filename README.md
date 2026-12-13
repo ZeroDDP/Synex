@@ -49,7 +49,7 @@ workspace, and every part of it is a plugin you can switch on or off while the a
 | 🔔 | **Alerts** | CPU, memory, disk, GPU temperature and "server does not respond" thresholds for every connected server, with history and acknowledgement | ✅ | 🚧 |
 | 📜 | **Logs** | systemd journal with filters by unit, level, time and text, log files from `/var/log`, both live | ✅ | 🚧 |
 | 🐳 | **Docker** | Container actions and recent logs. Live logs are available through the WebSocket API | ✅ | 🚧 |
-| 📁 | **Files** | Remote directory tree, search, folder creation and file actions. The API also supports a local pane and folder transfers | ✅ | 🚧 |
+| 📁 | **Files** | Remote directory tree, search, moving entries between directories and drop uploads. The API supports a local pane and folder transfers | ✅ | 🚧 |
 | 🚀 | **Git** | Repositories on the server: status, history, fetch, fast-forward pull and deploy with your own command | ✅ | 🚧 |
 | 🧩 | **Plugins** | Every module is a plugin: enable or disable it at runtime, the choice survives a restart | ✅ | — |
 
@@ -244,17 +244,17 @@ into `main` with green checks. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <!-- TODO(release): ссылка на CHANGELOG или страницу релизов после v1.0.0-rc1 -->
 
-### Team status for 0.8.0
+### Team status for 0.8.2
 
-Files can create a folder, upload multiple files in sequence, download a file, rename entries and delete them. Deleting a folder prompts for confirmation before removing its contents. Backend now supports writing through a directory link and downloading through a file link. [Files UI in PR #81](https://github.com/ZeroDDP/Synex/pull/81) · [Changelog](CHANGELOG.md)
+Files accepts local files dropped onto a remote folder and moves remote entries within the active SSH session. Breadcrumbs and the `..` row navigate to parent folders. The screen shows upload and move status. [PR #85](https://github.com/ZeroDDP/Synex/pull/85) · [Changelog](CHANGELOG.md)
 
 | Team | Available | Next steps |
 |---|---|---|
-| Backend | SFTP replacement and search fixes, PTY WebSocket, native SSH key picker API and external plugin API with a test host | Accept PTY with xterm, connect system and file log streaming after Core support lands, test the real plugin host |
-| Core | SSH, SFTP, PTY, cancellation and Docker over SSH | Deliver the plugin host, stream ordinary SSH commands, reuse SFTP channels and expose link target types. Preserve UTF-8 across Docker chunks and build for musl |
-| Frontend | File actions, session selection, picker and drop uploads, transfer progress | Handle stale results when switching sessions or folders. Connect xterm, Browse and live Docker logs. Add Git and external plugin screens |
-| Design | Files includes action icons and button states | Review keyboard use, delete confirmation, errors and transfer progress. Specify PTY and plugin permission states |
-| Release | 0.7.0 shipped for four targets. The packaged Windows 0.8.0 Files flow passed in Chromium with OpenSSH | Check the 0.8.0 matrix, native dialogs, and Linux and macOS upgrades with existing data. Configure Developer ID and notarization |
+| Backend | Desktop downloads use a system Save dialog and the Files transfer list. Named uploads require an existing directory. Cancelling a queued transfer marks it cancelled before it starts | Accept PTY with xterm, connect system and file log streaming after Core support lands, test the API with the real plugin host |
+| Core | SSH, SFTP, PTY, cancellation and Docker over SSH. Files uses the existing IPC actions | Deliver the plugin host, stream ordinary SSH commands, reuse SFTP channels and expose link target types. Preserve UTF-8 and handle equal timestamps when resuming Docker logs. Build for musl |
+| Frontend | Local uploads and remote moves by drag and drop, breadcrumb and parent navigation, move status | Handle stale search and navigation responses. Use POSIX paths for names containing backslashes. Connect xterm, native key selection and live Docker logs. Add Git and external plugin screens |
+| Design | Files highlights drop targets and displays move states | Review contrast, keyboard moves, failures and cancellation. Specify PTY and plugin permission states |
+| Release | 0.8.0 shipped for Windows x64, Linux x64 and both macOS architectures. The 0.8.2 matrix adds a separate WebView memory run for Windows and Linux | Check the 0.8.2 matrix and the native download dialog in each packaged app. Test Linux and macOS upgrades with existing profiles. Configure Developer ID and notarization |
 
 ## Team status for 0.4.0
 
