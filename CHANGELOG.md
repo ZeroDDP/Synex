@@ -7,6 +7,16 @@ for Windows, Linux and macOS.
 
 [Русская версия](CHANGELOG.ru.md)
 
+## [0.8.2] - 2026-12-13
+
+- Files adds drag-and-drop moves for remote entries, drop uploads onto specific folders, `..` navigation and move status. [PR #85](https://github.com/ZeroDDP/Synex/pull/85)
+- On Windows 11, the Synex title bar uses a slightly lighter shade than the app background and keeps the system window controls.
+- Files shows a system Save dialog in the desktop app and tracks the download in its transfer list.
+- The release publishes separate WebView memory samples on Windows and Linux when the window is measurable. Headless reports show backend and worker memory.
+- An HTTP upload with `name` preserves the supplied filename and requires an existing directory at `path`. Pass only `path` for an exact file destination. The temporary file is cleaned up when the response ends, including on send failure.
+- Cancelling a transfer before it starts moves it directly to the `cancelled` state.
+- The Docker integration test identifies records by timestamp, stream and text. stdout and stderr records may share a timestamp.
+
 ## [0.8.0] - 2026-12-06
 
 - Files can create folders, accept uploads from the picker or by drag and drop, download files, rename entries and confirm deletion. The screen shows transfer progress. [PR #81](https://github.com/ZeroDDP/Synex/pull/81)

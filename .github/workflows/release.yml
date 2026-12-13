@@ -143,6 +143,27 @@ jobs:
           cat packaging/dist/memory-*.md >> "$GITHUB_STEP_SUMMARY"
           test "$measurement_status" -eq 0
 
+      - name: Memory (native window)
+        if: runner.os == 'Windows' || runner.os == 'Linux'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            app=packaging/dist/Synex/Synex.exe
+            runner=()
+          else
+            app=packaging/dist/Synex/Synex
+            runner=(xvfb-run -a dbus-run-session --)
+          fi
+          if "${runner[@]}" uv run --project backend --with psutil python packaging/measure_memory.py \
+              --app "$app" --window --settle 15; then
+            cat packaging/dist/memory-*-window.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            shopt -s nullglob
+            reports=(packaging/dist/memory-*-window.{md,json})
+            if [ "${#reports[@]}" -ne 0 ]; then rm -- "${reports[@]}"; fi
+            echo "Native WebView memory was unavailable on this runner." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - uses: actions/upload-artifact@v6
         with:
           name: synex-${{ matrix.name }}
