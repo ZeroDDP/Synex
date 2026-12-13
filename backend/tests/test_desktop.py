@@ -7,7 +7,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import httpx
 import pytest
@@ -82,13 +82,19 @@ def test_version_flag(capsys, monkeypatch):
 def test_native_key_picker_is_bound_to_the_local_window(monkeypatch, tmp_path: Path):
     url = "http://127.0.0.1:8000"
     key = str(tmp_path / "SSH keys" / "id_ed25519")
-    window = Mock()
+    window = Mock(native=None)
     window.get_current_url.return_value = url + "/"
     window.create_file_dialog.side_effect = [(key,), None, ("relative",), (key,)]
-    webview = SimpleNamespace(OPEN_DIALOG=10, create_window=Mock(return_value=window), start=Mock())
+    shown = window.events.shown = MagicMock()
+    webview = SimpleNamespace(
+        OPEN_DIALOG=10, SAVE_DIALOG=30, create_window=Mock(return_value=window), start=Mock()
+    )
     monkeypatch.setitem(sys.modules, "webview", webview)
 
     assert desktop.open_window(url, "Synex", prefer_browser=False) is True
+    assert webview.create_window.call_args.kwargs["background_color"] == "#0e1117"
+    if sys.platform == "win32":
+        shown.__iadd__.assert_called_once_with(desktop._style_windows_caption)
     api = webview.create_window.call_args.kwargs["js_api"]
     assert api.choose_ssh_key() == key
     window.create_file_dialog.assert_called_once_with(webview.OPEN_DIALOG, allow_multiple=False)
@@ -100,6 +106,24 @@ def test_native_key_picker_is_bound_to_the_local_window(monkeypatch, tmp_path: P
     window.get_current_url.return_value = "http://127.0.0.1:5173/"
     assert api.choose_ssh_key() is None
     assert window.create_file_dialog.call_count == 4
+
+
+def test_native_save_dialog_accepts_path_on_each_renderer(tmp_path: Path):
+    url = "http://127.0.0.1:8000"
+    path = str(tmp_path / "report.txt")
+    api = desktop.DesktopApi(url, 10, 30)
+    window = api._window = Mock(native=None)
+    window.get_current_url.return_value = url
+    window.create_file_dialog.side_effect = [path, (path,), None]
+    assert api.choose_download_path("../report.txt") == path
+    window.create_file_dialog.assert_called_once_with(
+        30, allow_multiple=False, save_filename=".._report.txt"
+    )
+    assert api.choose_download_path("report.txt") == path
+    assert api.choose_download_path("report.txt") is None
+    window.get_current_url.return_value = "https://example.org"
+    assert api.choose_download_path("report.txt") is None
+    assert window.create_file_dialog.call_count == 3
 
 
 def test_browser_mode_skips_the_native_window(monkeypatch):
