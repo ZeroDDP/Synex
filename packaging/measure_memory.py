@@ -14,8 +14,9 @@
    журнала и получены метрики сервера;
 4. ssh x5: ещё четыре сессии к тому же серверу.
 
-С --window приложение открывает своё окно (pywebview), и в замер попадают процессы
-WebView (msedgewebview2 на Windows, WebKit на macOS): окно надо не закрывать до конца.
+С --window открывается окно pywebview. Замер ждёт появления дочерних процессов
+WebView2 или WebKitGTK. Память нативного окна в процессе Python входит в backend,
+а память дочерних процессов WebView показывается отдельно.
 
 Результат: таблица в консоли и packaging/dist/memory-<ос>-<арх>.md (+ .json). Цель
 SYN-72: до 200 МБ в простое без окна.
@@ -33,7 +34,7 @@ import sys
 import tempfile
 import time
 import urllib.request
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -111,7 +112,7 @@ def role_of(name: str) -> str:
     name = name.lower()
     if "synex_worker" in name:
         return "worker"
-    if "webview" in name or "webkit" in name or "edge" in name:
+    if name.startswith(("msedgewebview2", "webkit", "com.apple.webkit")):
         return "window"
     return "backend" if "synex" in name or "python" in name else "other"
 
@@ -135,6 +136,34 @@ def snapshot(root: psutil.Process, scenario: str, worker_pid: int) -> Sample:
     return sample
 
 
+def wait_for_webview(root: psutil.Process, timeout: float = 25) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for child in root.children(recursive=True):
+            with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
+                if role_of(child.name()) == "window":
+                    return
+        time.sleep(0.25)
+    raise SystemExit("Synex did not start a measurable native WebView")
+
+
+def stop_app(process: subprocess.Popen) -> None:
+    children = []
+    with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
+        children = psutil.Process(process.pid).children(recursive=True)
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    for child in reversed(children):
+        with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
+            child.terminate()
+    psutil.wait_procs(children, timeout=3)
+
+
 def start_app(app: Path | None, port: int, data: str, *, window: bool) -> subprocess.Popen:
     env = {
         **os.environ,
@@ -148,6 +177,8 @@ def start_app(app: Path | None, port: int, data: str, *, window: bool) -> subpro
         "WS_FAKE_METRICS": "true",
         "OPENSSH_KNOWN_HOSTS": "false",
     }
+    if window and sys.platform == "win32":
+        env["WEBVIEW2_USER_DATA_FOLDER"] = str(Path(data) / "webview")
     flags = [] if window else ["--headless"]
     if app is not None:
         command = [str(app), *flags]
@@ -254,28 +285,43 @@ def trust_and_connect(port: int, ssh: str, key: str) -> str:
 
 
 def report(samples: list[Sample], meta: dict[str, object]) -> str:
+    def memory(sample: Sample, role: str, metric: str) -> float | None:
+        values = [p[f"{metric}_mb"] for p in sample.processes if p["role"] == role]
+        if values and not sample.missing_rss and None not in values:
+            return sum(map(float, values))
+        return None
+
+    window_columns = [
+        metric
+        for metric in ("rss", "uss")
+        if meta["window"]
+        and any(memory(sample, "window", metric) is not None for sample in samples)
+    ]
+    header = ["Scenario", "Backend USS", "Worker USS"]
+    header += [f"WebView {metric.upper()}" for metric in window_columns]
+    header += ["Total USS", "Total RSS"]
+
     lines = [
         f"# Synex memory: {meta['version']} on {meta['os']}",
         "",
-        (
-            f"{meta['when']}, {meta['what']}, settle {meta['settle']} s. RSS counts shared "
-            "libraries in every process, USS only the process's own memory."
-        ),
+        f"{meta['when']}, {meta['what']}, settle {meta['settle']} s.",
+        "RSS counts shared libraries in every process. USS counts private memory.",
         "",
-        "| Scenario | Backend USS | Worker USS | Window USS | Total USS | Total RSS |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| " + " | ".join(header) + " |",
+        "|---" + "|---:" * (len(header) - 1) + "|",
     ]
+    if window_columns:
+        lines[4:4] = [
+            "The WebView columns count renderer child processes. "
+            "In-process GUI memory is included in Backend."
+        ]
 
     def fmt(value: float | None) -> str:
         return "N/A" if value is None else f"{value:.1f} MB"
 
     for sample in samples:
-        cells = []
-        for role in ("backend", "worker", "window"):
-            values = [p["uss_mb"] for p in sample.processes if p["role"] == role]
-            cells.append(
-                fmt(None if sample.missing_rss or None in values else sum(map(float, values)))
-            )
+        cells = [fmt(memory(sample, role, "uss")) for role in ("backend", "worker")]
+        cells.extend(fmt(memory(sample, "window", metric)) for metric in window_columns)
         cells.extend((fmt(sample.uss_mb), fmt(sample.rss_mb)))
         lines.append(f"| {sample.scenario} | " + " | ".join(cells) + " |")
     for sample in samples:
@@ -284,7 +330,9 @@ def report(samples: list[Sample], meta: dict[str, object]) -> str:
             lines.extend(f"- {sample.scenario}, RSS: {error}" for error in sample.missing_rss)
             lines.extend(f"- {sample.scenario}, USS: {error}" for error in sample.missing_uss)
     idle = samples[0]
-    if idle.rss_mb is None:
+    if meta["window"]:
+        lines += ["", "The 200 MB idle target (SYN-72) applies to the headless run.", ""]
+    elif idle.rss_mb is None:
         lines += ["", "Idle RSS measurement incomplete. No result for SYN-72.", ""]
     else:
         verdict = "meets" if idle.rss_mb <= TARGET_MB else "exceeds"
@@ -309,13 +357,15 @@ def main() -> int:
     version = (ROOT / "VERSION").read_text().strip()
     os_name = f"{platform.system()} {platform.release()} {platform.machine()}"
     samples: list[Sample] = []
-    with tempfile.TemporaryDirectory(prefix="synex-memory-") as data:
+    with tempfile.TemporaryDirectory(prefix="synex-memory-", ignore_cleanup_errors=True) as data:
         process = start_app(args.app, args.port, data, window=args.window)
         try:
             worker_pid = wait_ready(args.port, process)
             root = psutil.Process(process.pid)
+            if args.window:
+                wait_for_webview(root)
             time.sleep(args.settle)
-            samples.append(snapshot(root, "idle", worker_pid))
+            samples.append(snapshot(root, "dashboard" if args.window else "idle", worker_pid))
             samples.append(
                 run_with_clients(
                     args.port,
@@ -356,30 +406,32 @@ def main() -> int:
                     )
                 )
         finally:
-            process.terminate()
-            try:
-                process.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                process.kill()
+            stop_app(process)
 
     meta = {
         "version": version,
         "os": os_name,
         "when": time.strftime("%Y-%m-%d %H:%M"),
-        "what": f"build {args.app.name}" if args.app else "backend from sources",
+        "what": (f"build {args.app.name}" if args.app else "from sources")
+        + (" with native window" if args.window else " without a window"),
+        "window": args.window,
         "settle": args.settle,
     }
     text = report(samples, meta)
     print(text)
     DIST.mkdir(parents=True, exist_ok=True)
     arch = platform.machine().lower()
-    stem = DIST / f"memory-{platform.system().lower()}-{arch}"
+    suffix = "-window" if args.window else ""
+    stem = DIST / f"memory-{platform.system().lower()}-{arch}{suffix}"
     stem.with_suffix(".md").write_text(text, encoding="utf-8")
     stem.with_suffix(".json").write_text(
         json.dumps({"meta": meta, "samples": [asdict(s) for s in samples]}, indent=2),
         encoding="utf-8",
     )
-    return int(any(sample.rss_mb is None for sample in samples))
+    missing_window = args.window and any(
+        not any(p["role"] == "window" for p in sample.processes) for sample in samples
+    )
+    return int(missing_window or any(sample.rss_mb is None for sample in samples))
 
 
 if __name__ == "__main__":
