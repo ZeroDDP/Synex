@@ -35,10 +35,16 @@
   let uploadProgress = null;
   let transfers = [];
   let operationBusy = false;
-  let dragActive = false;
+  let dragMode = '';
+  let dragTargetPath = '';
+  let draggedEntry = null;
+  let moveProgress = null;
   let renamingPath = '';
   let renameValue = '';
+  let moveProgressTimer = null;
   const transferExpiryTimers = new Map();
+  const SFTP_DRAG_TYPE = 'text/plain';
+  const SFTP_DRAG_MARKER = 'synex-sftp-entry';
 
   $: visibleSessions = uniqueSshServers(sessions);
   $: visibleEntries = searchResults
@@ -48,6 +54,7 @@
       );
   $: treeFolders = (treeListing?.entries || []).filter((entry) => entry.is_dir);
   $: pathParts = breadcrumbParts(currentPath);
+  $: parentFolderPath = parentRemotePath(currentPath);
   $: sessionLabel = selectedSession()
     ? `${selectedSession().username}@${selectedSession().host}:${selectedSession().port}`
     : 'SSH session';
@@ -276,6 +283,19 @@
     return result;
   }
 
+  function parentRemotePath(path) {
+    const trimmed = path.replace(/[\\/]+$/, '');
+    if (!trimmed || /^[A-Za-z]:$/.test(trimmed)) return '';
+
+    const separatorIndex = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+    if (separatorIndex < 0) return '';
+    if (separatorIndex === 0) return trimmed[0];
+    if (separatorIndex === 2 && /^[A-Za-z]:[\\/]/.test(trimmed)) {
+      return trimmed.slice(0, separatorIndex + 1);
+    }
+    return trimmed.slice(0, separatorIndex);
+  }
+
   function folderName(path) {
     if (!path || path === '/') return '/';
     return path.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || path;
@@ -419,23 +439,82 @@
     event.currentTarget.value = '';
   }
 
-  function handleDragOver(event) {
-    if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-    dragActive = true;
+  function handleDragStart(event, entry) {
+    if (
+      !sessionId ||
+      operationBusy ||
+      searchResults ||
+      renamingPath === entry.path ||
+      !event.dataTransfer ||
+      (event.target instanceof Element && event.target.closest('.file-actions'))
+    ) {
+      event.preventDefault();
+      return;
+    }
+
+    draggedEntry = {
+      sessionId,
+      path: entry.path,
+      parent: entryParent(entry),
+      isDir: entry.is_dir
+    };
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData(SFTP_DRAG_TYPE, SFTP_DRAG_MARKER);
   }
 
-  function handleDragLeave(event) {
+  function handleDragEnd() {
+    dragMode = '';
+    dragTargetPath = '';
+    draggedEntry = null;
+  }
+
+  function handleDragOver(event, targetPath) {
+    if (!sessionId || !targetPath || operationBusy) return;
+    const types = Array.from(event.dataTransfer?.types || []);
+    const isRemoteEntry = Boolean(draggedEntry) && types.includes(SFTP_DRAG_TYPE);
+    const isLocalFiles = types.includes('Files');
+    if (!isRemoteEntry && !isLocalFiles) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = isRemoteEntry ? 'move' : 'copy';
+    dragMode = isRemoteEntry ? 'move' : 'upload';
+    dragTargetPath = targetPath;
+  }
+
+  function handleDragLeave(event, targetPath) {
     if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
-      dragActive = false;
+      if (dragTargetPath === targetPath) {
+        dragMode = '';
+        dragTargetPath = '';
+      }
     }
   }
 
-  function handleDrop(event) {
+  function handleDrop(event, targetPath) {
+    const transfer = event.dataTransfer;
+    const types = Array.from(transfer?.types || []);
+    const isRemoteEntry = Boolean(draggedEntry) &&
+      types.includes(SFTP_DRAG_TYPE) &&
+      transfer.getData(SFTP_DRAG_TYPE) === SFTP_DRAG_MARKER;
+    const isLocalFiles = types.includes('Files');
+    if (!isRemoteEntry && !isLocalFiles) return;
+
     event.preventDefault();
-    dragActive = false;
-    if (event.dataTransfer?.files.length) void uploadFiles(event.dataTransfer.files);
+    event.stopPropagation();
+    dragMode = '';
+    dragTargetPath = '';
+
+    if (isRemoteEntry) {
+      if (draggedEntry.sessionId !== sessionId) {
+        error = 'The SFTP session changed while the entry was being dragged. Try again.';
+        return;
+      }
+      void moveEntry(draggedEntry, targetPath);
+      return;
+    }
+
+    if (transfer?.files.length) void uploadFiles(transfer.files, sessionId, targetPath);
   }
 
   function uploadFile(file, targetSession, targetPath) {
@@ -484,13 +563,11 @@
     });
   }
 
-  async function uploadFiles(fileList) {
-    if (!sessionId || !currentPath || operationBusy) return;
+  async function uploadFiles(fileList, targetSession = sessionId, targetPath = currentPath) {
+    if (!targetSession || !targetPath || operationBusy) return;
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
-    const targetSession = sessionId;
-    const targetPath = currentPath;
     operationBusy = true;
     error = '';
     try {
@@ -499,7 +576,9 @@
         await uploadFile(file, targetSession, targetPath);
         uploadProgress = null;
       }
-      await loadDirectory(targetSession, targetPath);
+      if (targetSession === sessionId && targetPath === currentPath) {
+        await loadDirectory(targetSession, targetPath);
+      }
     } catch (requestError) {
       const failedName = uploadProgress?.name || 'file';
       if (targetSession === sessionId && targetPath === currentPath) {
@@ -551,6 +630,60 @@
       error = `Could not rename ${entry.name}: ${errorMessage(requestError)}`;
     } finally {
       operationBusy = false;
+    }
+  }
+
+  function normalizeRemotePath(path) {
+    const normalized = path.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/+$/, '');
+    return normalized || (path.startsWith('/') ? '/' : '');
+  }
+
+  function remotePathName(path) {
+    return path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
+  }
+
+  function joinRemotePath(parent, name) {
+    const separator = parent.includes('\\') && !parent.includes('/') ? '\\' : '/';
+    const base = parent.replace(/[\\/]+$/, '');
+    return base ? `${base}${separator}${name}` : `${separator}${name}`;
+  }
+
+  async function moveEntry(entry, targetPath) {
+    if (!sessionId || !targetPath || operationBusy) return;
+
+    const sourcePath = normalizeRemotePath(entry.path);
+    const destinationPath = normalizeRemotePath(targetPath);
+    if (entry.isDir && destinationPath.startsWith(`${sourcePath}/`)) {
+      error = 'A folder cannot be moved into itself or one of its subfolders.';
+      return;
+    }
+    if (sourcePath === destinationPath || normalizeRemotePath(entry.parent) === destinationPath) return;
+
+    const name = remotePathName(entry.path);
+    const target = joinRemotePath(targetPath, name);
+    if (moveProgressTimer) clearTimeout(moveProgressTimer);
+    moveProgressTimer = null;
+    moveProgress = { name, status: 'running' };
+    operationBusy = true;
+    error = '';
+    try {
+      await request(`/api/sftp/sessions/${encodeURIComponent(sessionId)}/move`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: entry.path, target, overwrite: false })
+      });
+      moveProgress = { name, status: 'completed' };
+      await loadDirectory(sessionId, currentPath);
+    } catch (requestError) {
+      const detail = errorMessage(requestError);
+      error = `Could not move ${name}: ${detail}`;
+      moveProgress = { name, status: 'failed', detail };
+    } finally {
+      operationBusy = false;
+      moveProgressTimer = setTimeout(() => {
+        moveProgress = null;
+        moveProgressTimer = null;
+      }, 3000);
     }
   }
 
@@ -616,6 +749,7 @@
       unsubscribeTransfers();
       for (const timer of transferExpiryTimers.values()) clearTimeout(timer);
       transferExpiryTimers.clear();
+      if (moveProgressTimer) clearTimeout(moveProgressTimer);
     };
   });
 </script>
@@ -649,7 +783,11 @@
             <button
               type="button"
               class:breadcrumb-current={index === pathParts.length - 1}
+              class:breadcrumb--drop-target={dragTargetPath === part.path}
               on:click={() => void loadDirectory(sessionId, part.path)}
+              on:dragover={(event) => handleDragOver(event, part.path)}
+              on:dragleave={(event) => handleDragLeave(event, part.path)}
+              on:drop={(event) => handleDrop(event, part.path)}
             >{part.name}</button>
           {/each}
         </nav>
@@ -777,8 +915,41 @@
           </div>
         </div>
       {/if}
-      {#if visibleTransfers.length}
+      {#if visibleTransfers.length || moveProgress}
         <div class="transfer-list" aria-label="Recent file transfers" aria-live="polite">
+          {#if moveProgress}
+            <div class="transfer-item">
+              <div class="transfer-progress-label">
+                <img
+                  src={moveProgress.status === 'completed'
+                    ? '/icons/sftp/states/Done.svg'
+                    : moveProgress.status === 'failed'
+                      ? '/icons/sftp/states/Disabled.svg'
+                      : '/icons/sftp/states/Loading.svg'}
+                  alt=""
+                />
+                <span>{moveProgress.status === 'running'
+                  ? `Moving ${moveProgress.name}`
+                  : moveProgress.status === 'completed'
+                    ? `Moved ${moveProgress.name}`
+                    : `Could not move ${moveProgress.name}`}</span>
+                <span>{moveProgress.status === 'running'
+                  ? 'In progress'
+                  : moveProgress.status === 'completed'
+                    ? 'Done'
+                    : moveProgress.detail || 'Failed'}</span>
+              </div>
+              <div class="transfer-scale">
+                <span></span>
+                <progress
+                  max="100"
+                  value={moveProgress.status === 'completed' ? 100 : moveProgress.status === 'failed' ? 0 : undefined}
+                  aria-label={`Moving ${moveProgress.name}`}
+                ></progress>
+                <span>{moveProgress.status === 'completed' ? '100%' : ''}</span>
+              </div>
+            </div>
+          {/if}
           {#each visibleTransfers as transfer (transfer.id)}
             {@const percent = transferPercent(transfer)}
             <div class="transfer-item" out:fade={{ duration: motionDuration(180) }}>
@@ -812,11 +983,31 @@
       <div class="files-browser">
         <aside class="files-tree" aria-label="Folders">
           {#if treeListing}
+            {#if parentFolderPath}
+              <button
+                type="button"
+                class="folder-row folder-parent"
+                class:folder-row--drop-target={dragTargetPath === parentFolderPath}
+                aria-label="Go to parent folder"
+                title="Go up one folder"
+                on:click={() => void loadDirectory(sessionId, parentFolderPath)}
+                on:dragover={(event) => handleDragOver(event, parentFolderPath)}
+                on:dragleave={(event) => handleDragLeave(event, parentFolderPath)}
+                on:drop={(event) => handleDrop(event, parentFolderPath)}
+              >
+                <img src="/icons/_Dashboard%20icons/files.svg" alt="" />
+                <span>..</span>
+              </button>
+            {/if}
             <button
               type="button"
               class="folder-root"
+              class:folder-root--drop-target={dragTargetPath === treeListing.path}
               aria-current={treeListing.path === currentPath ? 'location' : undefined}
               on:click={() => void loadDirectory(sessionId, treeListing.path)}
+              on:dragover={(event) => handleDragOver(event, treeListing.path)}
+              on:dragleave={(event) => handleDragLeave(event, treeListing.path)}
+              on:drop={(event) => handleDrop(event, treeListing.path)}
             >
               <img src="/icons/_Dashboard%20icons/files.svg" alt="" />
               <span>{folderName(treeListing.path)}</span>
@@ -827,8 +1018,12 @@
                   type="button"
                   class="folder-row"
                   class:folder-row--active={folder.path === currentPath}
+                  class:folder-row--drop-target={dragTargetPath === folder.path}
                   aria-current={folder.path === currentPath ? 'location' : undefined}
                   on:click={() => void loadDirectory(sessionId, folder.path)}
+                  on:dragover={(event) => handleDragOver(event, folder.path)}
+                  on:dragleave={(event) => handleDragLeave(event, folder.path)}
+                  on:drop={(event) => handleDrop(event, folder.path)}
                 >
                   <img src="/icons/_Dashboard%20icons/files.svg" alt="" />
                   <span>{folder.name}</span>
@@ -840,16 +1035,18 @@
 
         <div
           class="files-table"
-          class:files-table--drag-active={dragActive}
+          class:files-table--drag-active={dragTargetPath === currentPath && dragMode !== ''}
           role="region"
-          aria-label="Remote files and upload drop area"
+          aria-label="Remote files and drag-and-drop area"
           aria-busy={loading || searchLoading || operationBusy}
-          on:dragover={handleDragOver}
-          on:dragleave={handleDragLeave}
-          on:drop={handleDrop}
+          on:dragover={(event) => handleDragOver(event, currentPath)}
+          on:dragleave={(event) => handleDragLeave(event, currentPath)}
+          on:drop={(event) => handleDrop(event, currentPath)}
         >
-          {#if dragActive}
-            <div class="files-drop-overlay" aria-hidden="true">Drop files to upload</div>
+          {#if dragTargetPath === currentPath && dragMode !== ''}
+            <div class="files-drop-overlay" aria-hidden="true">
+              {dragMode === 'move' ? 'Drop to move here' : 'Drop files to upload here'}
+            </div>
           {/if}
           <div class="files-table-head">
             <span>NAME</span>
@@ -864,7 +1061,11 @@
             </p>
           {:else}
             {#each visibleEntries as entry (entry.path)}
-              <div class="file-row" class:file-row--selected={selectedPath === entry.path}>
+              <div
+                class="file-row"
+                class:file-row--selected={selectedPath === entry.path}
+                class:file-row--drop-target={entry.is_dir && dragTargetPath === entry.path}
+              >
                 {#if renamingPath === entry.path}
                   <form
                     class="file-rename-form"
@@ -890,6 +1091,12 @@
                     type="button"
                     class="file-open"
                     disabled={operationBusy}
+                    draggable={!operationBusy && !searchResults}
+                    on:dragstart={(event) => handleDragStart(event, entry)}
+                    on:dragend={handleDragEnd}
+                    on:dragover={(event) => entry.is_dir && handleDragOver(event, entry.path)}
+                    on:dragleave={(event) => entry.is_dir && handleDragLeave(event, entry.path)}
+                    on:drop={(event) => entry.is_dir && handleDrop(event, entry.path)}
                     on:click={() => searchResults ? void openSearchResult(entry) : openEntry(entry)}
                   >
                     <span
@@ -995,6 +1202,13 @@
   }
 
   .breadcrumbs button:hover {
+    color: var(--synex-accent);
+  }
+
+  .breadcrumbs .breadcrumb--drop-target {
+    outline: 1px solid var(--synex-accent);
+    outline-offset: 3px;
+    border-radius: 2px;
     color: var(--synex-accent);
   }
 
@@ -1389,6 +1603,18 @@
     background: rgba(115, 68, 31, 0.65);
   }
 
+  .folder-root--drop-target,
+  .folder-row--drop-target,
+  .file-row--drop-target {
+    outline: 1px solid var(--synex-accent);
+    outline-offset: -2px;
+    background: var(--synex-bg-hover);
+  }
+
+  .folder-parent {
+    margin-bottom: 5px;
+  }
+
   .folder-root img,
   .folder-row img {
     flex: 0 0 auto;
@@ -1441,6 +1667,15 @@
     background: var(--synex-bg-hover);
   }
 
+  .file-open[draggable='true'] {
+    cursor: grab;
+    -webkit-user-drag: element;
+  }
+
+  .file-open[draggable='true']:active {
+    cursor: grabbing;
+  }
+
   .file-open {
     display: flex;
     align-items: center;
@@ -1449,6 +1684,15 @@
     overflow: hidden;
     color: inherit;
     text-align: left;
+  }
+
+  .file-open[draggable='true'] {
+    cursor: grab;
+    -webkit-user-drag: element;
+  }
+
+  .file-open[draggable='true']:active {
+    cursor: grabbing;
   }
 
   .entry-icon {
