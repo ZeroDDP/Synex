@@ -24,8 +24,7 @@ class SftpService:
         self.remote.forget(session_id)
         for transfer in self.transfers.select(session_id=session_id, active=True):
             transfer.cancel_requested = True
-            if transfer.status == "queued" and transfer.task is not None:
-                transfer.task.cancel()
+            await self.transfers.cancel_queued(transfer)
 
 
 _service: SftpService | None = None

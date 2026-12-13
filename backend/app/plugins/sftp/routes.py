@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.plugins.sftp import local, search
@@ -44,7 +45,6 @@ OptionalPath = Annotated[
 
 TRANSFER_ID_HEADER = "X-Synex-Transfer-Id"
 SPOOL_NAME = "file.synex-spool"  # временный файл HTTP-загрузки и скачивания
-SPOOL_CHUNK = 1024 * 1024
 
 ERRORS = {
     403: {"description": "Нет прав на сервере или путь защищён (корень, домашняя папка)"},
@@ -54,6 +54,18 @@ ERRORS = {
     502: {"description": "Сервер или воркер не выполнил операцию (текст в detail)"},
     504: {"description": "Операция не уложилась в лимит"},
 }
+
+
+def _temp_spool() -> Iterator[Path]:
+    try:
+        temp = tempfile.TemporaryDirectory(prefix="synex-sftp-", ignore_cleanup_errors=True)
+    except OSError as e:
+        raise SftpLocalError(f"Cannot use temporary storage on this computer: {e}") from e
+    with temp as directory:
+        yield Path(directory) / SPOOL_NAME
+
+
+Spool = Annotated[Path, Depends(_temp_spool, scope="request")]
 
 
 # ------------------------------------------------------------------- server
@@ -189,8 +201,8 @@ async def start_transfer(
     summary="Загрузить файл телом запроса",
     description=(
         "Тело запроса это содержимое файла (например, файл, перетащенный в окно). Ответ "
-        "после записи и сверки файла на сервере. `path`: куда положить; папка или путь с "
-        "`/` в конце значит «в неё под именем `name`»."
+        "после записи и сверки файла на сервере. С параметром name путь указывает на "
+        "существующую папку. Для точного пути файла передайте только path."
     ),
     responses=ERRORS,
 )
@@ -199,22 +211,28 @@ async def upload(
     request: Request,
     path: RemotePath,
     sftp: Sftp,
+    spool: Spool,
     name: Annotated[
         str | None,
-        Query(max_length=255, description="Имя файла, если path это папка"),
+        Query(min_length=1, max_length=255, description="Имя файла внутри папки path"),
     ] = None,
     overwrite: bool = False,
 ) -> TransferInfo:
-    file_name = _safe_name(name or path.rstrip("/").rsplit("/", 1)[-1] or "upload.bin")
-    spool = await _spool_body(request)
-    try:
-        transfer = await sftp.transfers.upload_path(
-            session_id, str(spool), path, overwrite=overwrite, source="http", name=file_name
-        )
-        await sftp.transfers.wait(transfer)
-        return TransferInfo(**transfer.info())
-    finally:
-        _remove_spool(spool)
+    file_name = name or path.rstrip("/").rsplit("/", 1)[-1] or "upload.bin"
+    _validate_file_name(file_name)
+    if name is not None:
+        path = path.rstrip("/") + "/"
+    await _spool_body(request, spool)
+    transfer = await sftp.transfers.upload_path(
+        session_id,
+        str(spool),
+        path,
+        overwrite=overwrite,
+        source="http",
+        name=file_name,
+    )
+    await sftp.transfers.wait(transfer)
+    return TransferInfo(**transfer.info())
 
 
 @router.get(
@@ -229,23 +247,14 @@ async def upload(
     responses=ERRORS,
 )
 async def download(
-    session_id: SessionId, path: RemotePath, sftp: Sftp, background: BackgroundTasks
+    session_id: SessionId, path: RemotePath, sftp: Sftp, spool: Spool
 ) -> FileResponse:
-    spool_dir = Path(tempfile.mkdtemp(prefix="synex-sftp-"))
-    # Своё имя файла в папке backend: имя с сервера может не подойти этой ОС ("a:b" на
-    # Windows), а браузеру оно уходит в Content-Disposition
-    file = spool_dir / SPOOL_NAME
-    try:
-        transfer = await sftp.transfers.download_path(
-            session_id, path, str(file), overwrite=False, source="http"
-        )
-        await sftp.transfers.wait(transfer)
-    except BaseException:
-        _remove_spool_dir(spool_dir)
-        raise
-    background.add_task(_remove_spool_dir, spool_dir)
+    transfer = await sftp.transfers.download_path(
+        session_id, path, str(spool), overwrite=False, source="http"
+    )
+    await sftp.transfers.wait(transfer)
     return FileResponse(
-        file,
+        spool,
         media_type="application/octet-stream",
         headers={
             TRANSFER_ID_HEADER: transfer.id,
@@ -391,41 +400,20 @@ async def search_local(
 # ---------------------------------------------------------------- helpers
 
 
-def _safe_name(name: str) -> str:
-    cleaned = name.replace("\\", "/").rsplit("/", 1)[-1].strip()
-    if cleaned in ("", ".", "..") or any(ord(ch) < 32 for ch in cleaned):
+def _validate_file_name(name: str) -> None:
+    if name in (".", "..") or "/" in name or any(ord(ch) < 32 for ch in name):
         raise SftpBadPathError(f"Bad file name: {name!r}")
-    return cleaned
 
 
-async def _spool_body(request: Request) -> Path:
-    """Тело запроса во временный файл backend: его отдаст воркеру SFTP. Имя файла на
-    сервере передаётся отдельно, поэтому здесь своё: годится для любой ОС."""
-    directory = Path(tempfile.mkdtemp(prefix="synex-sftp-"))
-    spool = directory / SPOOL_NAME
+async def _spool_body(request: Request, spool: Path) -> None:
+    """Write the body to disk without blocking the server on each write."""
     try:
         with spool.open("wb") as file:
             async for chunk in request.stream():
-                file.write(chunk)
+                if chunk:
+                    await run_in_threadpool(file.write, chunk)
     except OSError as e:
-        _remove_spool(spool)
         raise SftpLocalError(f"Cannot buffer the upload on this computer: {e}") from e
-    except BaseException:
-        _remove_spool(spool)
-        raise
-    return spool
-
-
-def _remove_spool(spool: Path) -> None:
-    _remove_spool_dir(spool.parent)
-
-
-def _remove_spool_dir(directory: Path) -> None:
-    for item in directory.glob("*"):
-        with contextlib.suppress(OSError):
-            item.unlink()
-    with contextlib.suppress(OSError):
-        directory.rmdir()
 
 
 def _attachment(name: str) -> str:

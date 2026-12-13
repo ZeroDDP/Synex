@@ -710,12 +710,34 @@
 
   async function downloadEntry(entry) {
     if (operationBusy) return;
+    const targetSession = sessionId;
     operationBusy = true;
     error = '';
     try {
+      const desktop = window.pywebview?.api;
+      if (typeof desktop?.choose_download_path === 'function') {
+        const localPath = await desktop.choose_download_path(entry.name);
+        if (!localPath || sessionId !== targetSession) return;
+        const transfer = await request(
+          `/api/sftp/sessions/${encodeURIComponent(targetSession)}/transfers`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              direction: 'download', local_path: localPath, remote_path: entry.path
+            })
+          }
+        );
+        if (!isRecord(transfer) || typeof transfer.id !== 'string') {
+          throw new Error('Backend returned an invalid download status.');
+        }
+        if (!transfers.some((item) => item.id === transfer.id)) updateTransfer(transfer);
+        return;
+      }
+
       const params = new URLSearchParams({ path: entry.path });
       const response = await fetch(
-        `${BACKEND_URL}/api/sftp/sessions/${encodeURIComponent(sessionId)}/download?${params}`
+        `${BACKEND_URL}/api/sftp/sessions/${encodeURIComponent(targetSession)}/download?${params}`
       );
       if (!response.ok) {
         const data = await response.json().catch(() => null);

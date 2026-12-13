@@ -81,7 +81,9 @@ async def test_logs_of_three_containers_and_a_live_stream(
                 seen += message["data"]["lines"]
         ticks = [int(line["text"].split()[1]) for line in seen if line["stream"] == "stdout"]
         assert ticks == list(range(ticks[0], ticks[0] + len(ticks))), ticks
-        assert len({line["time"] for line in seen}) == len(seen)
+        # Docker can timestamp a stdout and a stderr record identically.
+        records = {(line["time"], line["stream"], line["text"]) for line in seen}
+        assert len(records) == len(seen), seen
         next_since = message["data"]["next_since"]
 
     # Переподключение с since: строки не повторяются

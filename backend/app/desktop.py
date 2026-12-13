@@ -25,6 +25,7 @@ import argparse
 import html
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -43,6 +44,7 @@ APP_NAME = "Synex"
 DEFAULT_PORT = 8000
 WINDOW_SIZE = (1360, 860)
 MIN_SIZE = (1024, 640)
+WINDOW_BACKGROUND = "#0e1117"
 START_TIMEOUT = 30.0
 ENV_FILE = "synex.env"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -207,11 +209,12 @@ class Backend:
 
 
 class DesktopApi:
-    """The native file picker for Synex's local UI."""
+    """Native file dialogs for Synex's local UI."""
 
-    def __init__(self, url: str, open_dialog: int) -> None:
+    def __init__(self, url: str, open_dialog: int, save_dialog: int) -> None:
         self._origin = self._http_origin(url)
         self._open_dialog = open_dialog
+        self._save_dialog = save_dialog
         self._window: Window | None = None
         self._dialog_lock = threading.Lock()
 
@@ -227,19 +230,82 @@ class DesktopApi:
 
     def choose_ssh_key(self) -> str | None:
         """Return the selected absolute path, or None when no file was chosen."""
+        return self._choose_path(self._open_dialog)
+
+    def choose_download_path(self, name: str) -> str | None:
+        """Prompt for the local destination of a remote file."""
+        if not isinstance(name, str):
+            return None
+        # A suggested filename must stay a filename on the client OS.
+        invalid = r'[<>:"/\\|?*\x00-\x1f]' if sys.platform == "win32" else r"[/\x00-\x1f]"
+        filename = re.sub(invalid, "_", name)
+        if sys.platform == "win32":
+            filename = filename.rstrip(" .")
+        filename = filename if filename not in ("", ".", "..") else "download"
+        if sys.platform == "win32" and _reserved_windows_name(filename):
+            filename = "_" + filename
+        return self._choose_path(self._save_dialog, save_filename=filename)
+
+    def _choose_path(self, dialog: int, **options: str) -> str | None:
         window = self._window
         if window is None or self._origin is None or not self._dialog_lock.acquire(False):
             return None
         try:
             if self._http_origin(window.get_current_url() or "") != self._origin:
                 return None
-            selected = window.create_file_dialog(self._open_dialog, allow_multiple=False)
+            selected = self._show_dialog(window, dialog, **options)
             if not selected or self._http_origin(window.get_current_url() or "") != self._origin:
                 return None
-            path = selected[0]
+            path = selected if isinstance(selected, str) else selected[0]
             return path if Path(path).is_absolute() else None
         finally:
             self._dialog_lock.release()
+
+    @staticmethod
+    def _show_dialog(window: Window, dialog: int, **options: str):
+        native = window.native
+        if sys.platform == "win32" and native is not None and native.InvokeRequired:
+            from System import Action  # noqa: PLC0415
+
+            selected = None
+
+            def choose():
+                nonlocal selected
+                selected = window.create_file_dialog(dialog, allow_multiple=False, **options)
+
+            # WinForms SaveFileDialog needs the UI thread's STA apartment.
+            native.Invoke(Action(choose))
+            return selected
+        return window.create_file_dialog(dialog, allow_multiple=False, **options)
+
+
+def _reserved_windows_name(filename: str) -> bool:
+    from app.plugins.sftp.local import name_problem  # noqa: PLC0415
+
+    return name_problem(filename, windows=True) is not None
+
+
+def _style_windows_caption(window: Window) -> None:
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    handle = getattr(window.native, "Handle", None)
+    if handle is None:
+        return
+    try:
+        set_attribute = ctypes.windll.dwmapi.DwmSetWindowAttribute
+    except (AttributeError, OSError):
+        return
+    hwnd = wintypes.HWND(handle.ToInt64())
+    immersive_dark_mode, caption_color, text_color = 20, 35, 36
+    # DWM COLORREF stores the red byte first, unlike CSS hex colors.
+    for attribute, value in (
+        (immersive_dark_mode, 1),
+        (caption_color, 0x241C17),  # #171c24
+        (text_color, 0xEAE1DB),  # #dbe1ea
+    ):
+        setting = wintypes.DWORD(value)
+        set_attribute(hwnd, attribute, ctypes.byref(setting), ctypes.sizeof(setting))
 
 
 def open_window(url: str, title: str, *, prefer_browser: bool) -> bool:
@@ -253,7 +319,9 @@ def open_window(url: str, title: str, *, prefer_browser: bool) -> bool:
         if webview is not None:
             try:
                 bridge = (
-                    DesktopApi(url, webview.OPEN_DIALOG) if DesktopApi._http_origin(url) else None
+                    DesktopApi(url, webview.OPEN_DIALOG, webview.SAVE_DIALOG)
+                    if DesktopApi._http_origin(url)
+                    else None
                 )
                 window = webview.create_window(
                     title,
@@ -261,10 +329,13 @@ def open_window(url: str, title: str, *, prefer_browser: bool) -> bool:
                     width=WINDOW_SIZE[0],
                     height=WINDOW_SIZE[1],
                     min_size=MIN_SIZE,
+                    background_color=WINDOW_BACKGROUND,
                     js_api=bridge,
                 )
                 if bridge is not None:
                     bridge._window = window
+                if sys.platform == "win32":
+                    window.events.shown += _style_windows_caption
                 webview.start()
                 return True
             except Exception as e:  # нет WebView2, GTK, дисплея: браузер

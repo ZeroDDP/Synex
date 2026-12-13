@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from urllib.parse import quote
 
+import httpx
 import pytest
 
 from app.plugins.sftp import service
@@ -679,6 +680,21 @@ async def test_closing_the_session_stops_its_transfers(files: Files):
     assert files.rig.manager.companions(files.rig.session_id) == []
 
 
+async def test_cancel_before_transfer_task_starts(files: Files):
+    source = files.local / "data.bin"
+    source.write_bytes(b"test")
+    transfers = files.service.transfers
+    transfer = await transfers.upload_path(
+        files.rig.session_id, str(source), "~/data.bin", overwrite=False
+    )
+    assert transfer.started_at is None
+    await transfers.cancel(transfer.id)
+    assert transfer.status == "cancelled"
+    assert [event["status"] for event in files.events] == ["queued", "cancelled"]
+    assert transfers.select(active=True) == []
+    assert not files.server("~/data.bin").exists()
+
+
 async def test_upload_with_the_request_body(files: Files):
     data = os.urandom(300_000)
     response = await files.rig.api.post(
@@ -697,21 +713,37 @@ async def test_upload_with_the_request_body(files: Files):
     assert files.server("~/named.bin").read_bytes() == b"n"
     # Тело запроса лежит у backend под своим именем, а не под именем с сервера
     sent = files.requests("sftp_upload_file")[-1]["payload"]
-    assert Path(sent["local_path"]).name == "file.synex-spool"
+    spool = Path(sent["local_path"])
+    assert spool.name == "file.synex-spool"
+    assert not spool.parent.exists()
     assert sent["remote_path"].endswith("/named.bin")
     taken = await files.rig.api.post(f"{files.base}/upload", params={"path": "up.bin"}, content=b"")
     assert (taken.status_code, taken.json()["error"]) == (409, "sftp_target_exists")
+
+
+async def test_named_http_upload_requires_an_existing_folder(files: Files):
+    original = files.put("~/regular", b"keep")
+    for destination, status in [("missing-folder", 404), ("regular", 409)]:
+        response = await files.rig.api.post(
+            f"{files.base}/upload",
+            params={"path": destination, "name": "item.bin", "overwrite": "true"},
+            content=b"new",
+        )
+        assert response.status_code == status, response.text
+    assert not files.server("~/missing-folder").exists()
+    assert original.read_bytes() == b"keep"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the fake server keeps its files on this disk")
 async def test_upload_with_the_request_body_under_a_name_windows_does_not_allow(files: Files):
     """Имя, которое Windows не даёт файлам: тело запроса лежит у backend под своим
     именем, поэтому на сервер файл попадает под тем, что просили."""
+    name = " report?\\v2.txt "
     odd = await files.rig.api.post(
-        f"{files.base}/upload", params={"path": "~/", "name": "report?v2.txt"}, content=b"q"
+        f"{files.base}/upload", params={"path": "~/", "name": name}, content=b"q"
     )
     assert odd.status_code == 201, odd.text
-    assert files.server("~/report?v2.txt").read_bytes() == b"q"
+    assert files.server(f"~/{name}").read_bytes() == b"q"
 
 
 async def test_failed_upload_with_the_request_body_answers_with_the_error(files: Files):
@@ -734,6 +766,8 @@ async def test_download_with_the_response_body(files: Files):
     response = await files.rig.api.get(f"{files.base}/download", params={"path": f"~/{name}"})
     assert response.status_code == 200, response.text
     assert response.content == data
+    sent = files.requests("sftp_download_file")[-1]["payload"]["local_path"]
+    assert not Path(sent).parent.exists()
     assert response.headers["content-type"] == "application/octet-stream"
     assert f"filename*=UTF-8''{quote(name)}" in response.headers["content-disposition"]
     info = (
@@ -743,6 +777,25 @@ async def test_download_with_the_response_body(files: Files):
 
     missing = await files.rig.api.get(f"{files.base}/download", params={"path": "missing"})
     assert (missing.status_code, missing.json()["error"]) == (404, "sftp_not_found")
+
+
+async def test_download_cleans_temporary_file_if_response_is_interrupted(files: Files):
+    files.put("~/data.bin", b"sample")
+
+    async def interrupt(scope, receive, send):
+        async def send_until_body(message):
+            if message["type"] == "http.response.body":
+                raise ConnectionResetError("client went away")
+            await send(message)
+
+        await files.rig.app(scope, receive, send_until_body)
+
+    transport = httpx.ASGITransport(app=interrupt)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as api:
+        with pytest.raises(ConnectionResetError):
+            await api.get(f"{files.base}/download", params={"path": "data.bin"})
+    sent = files.requests("sftp_download_file")[-1]["payload"]["local_path"]
+    assert not Path(sent).parent.exists()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the fake server keeps its files on this disk")
