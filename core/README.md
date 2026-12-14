@@ -485,7 +485,7 @@ All four reply with `status: "ok"` and an empty payload when the operation reach
 
 Git actions run `git` inside an existing SSH session, like `sftp_*` and `ssh_exec`. They do not open an SFTP channel. The SSH session is addressed by the **request `id`** (the same id used by `ssh_connect` and `ssh_exec`); the repository path is `payload.remote_path`. Send one git action per session at a time, exactly like `ssh_exec` and `sftp_*`: the request id is the session id, so concurrent requests would share the response queue. `cancel` with `target_id` = the session id stops the current git action. Every command runs with `LC_ALL=C GIT_TERMINAL_PROMPT=0`, so messages stay in English for error classification and git never prompts for credentials in a non-interactive channel. Git on the server uses the server's own credentials (SSH agent, `~/.ssh`, credential helper); Synex SSH credentials are not forwarded to the git process. A private remote must therefore be reachable from the server itself.
 
-`payload.timeout` is the limit for one git command in seconds (`1`…`3600`, default `120`). A timeout cancels the remote process (TERM, then KILL) and returns the error code `git_timeout`. Long actions also support `cancel` with `target_id` = the SSH session id. The shell command in `git_deploy` has its own default of `600` seconds.
+`payload.timeout` is the limit for one git command in seconds (`1`…`3600`, default `120`). A timeout cancels the remote process (TERM, then KILL) and returns the error code `git_timeout`. Long actions also support `cancel` with `target_id` = the SSH session id. For `git_deploy`, `payload.timeout` applies to the shell command after pull and defaults to `600` seconds. Git commands inside deploy use `120` seconds each.
 
 Common payload fields:
 
@@ -921,7 +921,7 @@ The tests do not cover this scenario automatically.
 - **Folder transfer** (`sftp_upload_dir`, `sftp_download_dir`).
 - **musl in desktop release packages**. CI builds `x86_64-unknown-linux-musl` in `rust.yml`; the release still ships the glibc Linux worker.
 
-The backend passes the confirmed `host_key_fingerprint` to the worker and routes Docker operations through `docker_*` IPC. The Docker screen added in 0.5.0 uses the backend API. The Git plugin still runs `git` through `ssh_exec`; the `git_*` actions are ready for the backend to switch to structured responses without changing the IPC transport.
+The backend passes the confirmed `host_key_fingerprint` to the worker and routes Docker operations through `docker_*` IPC. The Docker screen added in 0.5.0 uses the backend API. The Git REST plugin uses `git_status`, `git_log`, `git_fetch`, `git_pull` and `git_deploy`. The remaining actions in section 5.7 are available to IPC clients.
 
 Backend exposes a PTY WebSocket described in [RUNNING.md](../RUNNING.md#interactive-ssh-terminal-api). The desktop Terminal screen uses command mode. The PTY WebSocket uses a dedicated IPC connection for its companion SSH session. If cancellation is acknowledged without a final `closed` event, backend times out and releases the companion. Core follow-ups include output streaming for regular SSH commands, a separate `synex_plugin_host`, reusable SFTP channels, link-target metadata and preserving UTF-8 across Docker chunks.
 

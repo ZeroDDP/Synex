@@ -214,9 +214,17 @@ Backend проверяется и без UI:
 
 Чтобы открыть приложение на другом loopback-порту, передайте `--port 8123`. Явный аргумент имеет приоритет над `PORT` в окружении и `synex.env`.
 
+### Git на удалённом сервере
+
+Включите плагин Git и откройте SSH-сессию. Маршруты находятся под `/api/git/sessions/{id}`. Git выполняется на сервере, поэтому на нём нужен установленный Git и доступ к remote. Ключ, которым Synex подключился к SSH-серверу, не передаётся процессу Git. При `DEBUG=true` маршруты status, log, fetch, pull и deploy доступны в Swagger по адресу `/api/docs`.
+
+Например, `/api/git/sessions/{id}/status?path=%7E%2Fapp` вернёт статус `~/app`. Fetch обновляет сведения о ветках remote. Pull и deploy выполняют `git pull --ff-only`. После pull деплой может исполнить доверенную команду в каталоге репозитория. Смотрите `ok`, `command.exit_code` и `command.timed_out`, в том числе при HTTP 200.
+
+`GIT_TIMEOUT` задаёт лимит каждой Git-команды в status, log, fetch и pull. Воркер принимает целые секунды от 1 до 3600. Для Git-команд внутри deploy действует лимит воркера в 120 секунд. Поле `timeout` запроса deploy относится к дополнительной команде.
+
 ### API интерактивного SSH-терминала
 
-Экран Terminal в этой сборке по-прежнему работает в командном режиме. Чтобы проверить интерактивную оболочку через WebSocket-клиент, соберите воркер из `core/`, откройте SSH-сессию и подключитесь к `/api/ssh/sessions/{id}/pty?cols=80&rows=24`. Со старым воркером API отвечает `ssh_pty_unsupported`. По умолчанию мастер-ключ SSH-хранилища берётся из Диспетчера учётных данных Windows, macOS Keychain или Linux Secret Service.
+Экран Terminal пока использует командный режим. Для проверки интерактивного shell запустите Synex с воркером из репозитория или актуальным воркером из Core. Откройте SSH-сессию и подключитесь к `/api/ssh/sessions/{id}/pty?cols=80&rows=24` через WebSocket. Старый воркер вернёт `ssh_pty_unsupported`. По умолчанию мастер-ключ хранилища SSH берётся из Windows Credential Manager, macOS Keychain или Linux Secret Service.
 
 После события `started` отправляйте `{"type":"input","data":{"data":"ls\r"}}` или `{"type":"resize","data":{"cols":100,"rows":30}}`. Передавайте `output.data.data` напрямую в терминал. Ctrl+C передаётся строкой `"\u0003"` в сообщении ввода. `{"type":"close"}` закрывает терминал. Причина приходит в финальном событии `closed`. Отключение WebSocket освобождает терминал и оставляет исходную SSH-сессию открытой. На одну SSH-сессию допускается одно подключение к интерактивному терминалу. Командный WebSocket `/api/ssh/sessions/{id}/ws` сохраняет историю и повтор вывода.
 
@@ -311,7 +319,8 @@ backend в GitHub Actions идут сами на каждый PR.
 | Модуль отвечает 404 `plugin_disabled` | Его выключили на ходу, и backend это помнит после перезапуска: `POST /api/plugins/<имя>/enable`. Вернуть набор из `PLUGINS_ENABLED` целиком: удалите `%LOCALAPPDATA%\Synex\plugins.json` (Linux: `~/.local/share/synex/plugins.json`, macOS: `~/Library/Application Support/Synex/plugins.json`) и перезапустите backend |
 | Файлы: 502 `sftp_unavailable` и в тексте `synex_worker build has no SFTP` | Старая сборка воркера без SFTP. Обновите репозиторий (`git pull`) или соберите воркер (`cargo build --release` в папке `core/`, см. [Воркер на macOS, ARM и старом Linux](#воркер-на-macos-arm-и-старом-linux)), затем перезапустите backend |
 | Файлы: 502 `sftp_unavailable` и в тексте `Subsystem sftp` | На сервере выключен SFTP: добавьте в `/etc/ssh/sshd_config` строку `Subsystem sftp internal-sftp` и перезапустите sshd |
-| Linux: `GLIBC_2.38 not found` | Готовый воркер не подходит: соберите его (`cargo build --release` в папке `core/`, см. [Воркер на macOS, ARM и старом Linux](#воркер-на-macos-arm-и-старом-linux)) |
+| Git: 503 `git_worker_unsupported` | Проверьте путь воркера в логе запуска. Обновите бинарник из репозитория или укажите актуальную сборку через `RUST_EXECUTABLE_PATH_WIN32` либо `RUST_EXECUTABLE_PATH_UNIX`. Перезапустите Synex. |
+| Linux: `GLIBC_… not found` | Готовый воркер не подходит: соберите его (`cargo build --release` в папке `core/`, см. [Воркер на macOS, ARM и старом Linux](#воркер-на-macos-arm-и-старом-linux)) |
 | macOS: воркер сразу завершается с кодом -9 | Карантин macOS: `xattr -d com.apple.quarantine <путь к synex_worker>` или соберите воркер сами |
 | `keystore_unavailable` | Нет системного хранилища паролей: задайте `KEYSTORE_MASTER_KEY` (как сгенерировать, написано в `backend/.env.example`) |
 | Windows: backend не подключается к воркеру после запуска через `uvicorn --reload` | Запускайте только `uv run python -m app.main`: с `--reload` и `--workers` Named Pipe к воркеру не работает |
