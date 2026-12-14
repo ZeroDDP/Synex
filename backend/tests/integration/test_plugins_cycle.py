@@ -82,9 +82,9 @@ def git(*args: str, cwd: Path) -> None:
 async def test_git_full_cycle(ui: UI, ssh_target: SSHTarget, tmp_path: Path):
     """Репозиторий на сервере отстаёт от origin: status, fetch, pull и деплой."""
     git("init", "-q", "--bare", "-b", "main", "origin.git", cwd=tmp_path)
-    git("clone", "-q", "origin.git", "app", cwd=tmp_path)
+    git("clone", "-q", "origin.git", "app with space", cwd=tmp_path)
     git("clone", "-q", "origin.git", "dev", cwd=tmp_path)
-    app, dev = tmp_path / "app", tmp_path / "dev"
+    app, dev = tmp_path / "app with space", tmp_path / "dev"
     (dev / "version").write_text("1\n")
     git("add", "version", cwd=dev)
     git("commit", "-q", "-m", "Release 1", cwd=dev)
@@ -99,12 +99,20 @@ async def test_git_full_cycle(ui: UI, ssh_target: SSHTarget, tmp_path: Path):
     base = f"/api/git/sessions/{session_id}"
     path = str(app)
 
-    status = (await ui.api.get(f"{base}/status", params={"path": path})).json()
+    response = await ui.api.get(f"{base}/status", params={"path": path})
+    assert response.status_code == 200, response.text
+    status = response.json()
     assert (status["branch"], status["clean"]) == ("main", True)
     assert status["last_commit"]["subject"] == "Release 1"
 
-    fetched = (await ui.api.post(f"{base}/fetch", json={"path": path})).json()
-    assert (fetched["behind"], fetched["ahead"]) == (1, 0)
+    response = await ui.api.get(f"{base}/log", params={"path": path, "limit": 1})
+    assert response.status_code == 200, response.text
+    assert [commit["subject"] for commit in response.json()] == ["Release 1"]
+
+    response = await ui.api.post(f"{base}/fetch", json={"path": path})
+    assert response.status_code == 200, response.text
+    assert (response.json()["behind"], response.json()["ahead"]) == (1, 0)
+    assert (app / "version").read_text() == "1\n"
 
     deployed = await ui.api.post(
         f"{base}/deploy",
@@ -117,6 +125,22 @@ async def test_git_full_cycle(ui: UI, ssh_target: SSHTarget, tmp_path: Path):
     version, cwd = body["command"]["stdout"].splitlines()
     assert version == "2"
     assert Path(cwd).resolve() == app.resolve()
+
+    response = await ui.api.post(f"{base}/pull", json={"path": path})
+    assert response.status_code == 200, response.text
+    assert (response.json()["updated"], response.json()["commits"]) == (False, [])
+
+    response = await ui.api.post(
+        f"{base}/deploy", json={"path": path, "command": "sleep 30", "timeout": 1}
+    )
+    assert response.status_code == 200, response.text
+    timed_out = response.json()
+    assert timed_out["ok"] is False
+    assert (timed_out["command"]["exit_code"], timed_out["command"]["timed_out"]) == (124, True)
+
+    response = await ui.api.get(f"{base}/status", params={"path": str(tmp_path / "missing")})
+    assert response.status_code == 404, response.text
+    assert response.json()["error"] == "git_path_not_found"
 
     # Терминал сессии служебных команд не видел, cwd сессии не изменилась
     output = (await ui.api.get(f"/api/ssh/sessions/{session_id}/output")).json()

@@ -154,8 +154,7 @@ class Settings(BaseSettings):
     # Живой лог контейнера (WebSocket): как часто спрашивать у docker новые строки, сек.
     DOCKER_LOGS_INTERVAL: float = Field(default=1.0, gt=0)
 
-    # Git на серверах (плагин git): сколько ждать команду git, сек (fetch и pull ходят
-    # на remote).
+    # Per-command limit for status, log, fetch and pull. Core uses 120 s inside deploy.
     GIT_TIMEOUT: float = Field(default=120.0, gt=0)
 
     # Файлы на серверах (плагин sftp, SFTP Rust-воркера). Лимит одной операции и долгой
