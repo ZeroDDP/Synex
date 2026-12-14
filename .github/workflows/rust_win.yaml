@@ -15,7 +15,7 @@ jobs:
     runs-on: windows-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v5
     - name: Build
       run: cargo build --verbose --release
       working-directory: ./core
@@ -24,7 +24,7 @@ jobs:
       working-directory: ./core
 
     - name: Upload binary artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: synex-worker-windows
         path: core/target/release/synex_worker.exe

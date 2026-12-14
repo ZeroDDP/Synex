@@ -481,6 +481,109 @@ Response {
 - `ssh_disconnect` и обрыв IPC отменяют PTY до закрытия SSH-сессии.
 - После `closed` PTY с тем же id сессии можно открыть заново.
 
+### 5.7. Git — репозитории на сервере
+
+Git-действия выполняют `git` внутри уже открытой SSH-сессии, как `sftp_*` и `ssh_exec`. SFTP-канал для этого не нужен. SSH-сессия адресуется **`id` запроса** (тем же id, что у `ssh_connect` и `ssh_exec`), а путь к репозиторию передаётся в `payload.remote_path`. Шлите одно git-действие на сессию за раз, как `ssh_exec` и `sftp_*`: id запроса — это id сессии, поэтому параллельные запросы делили бы одну очередь ответов. `cancel` с `target_id` = id сессии останавливает текущее git-действие. Все команды идут с `LC_ALL=C GIT_TERMINAL_PROMPT=0`: сообщения git остаются на английском для классификации ошибок, а логин и пароль не запрашиваются в неинтерактивном канале. Git на сервере использует собственные учётные данные сервера (SSH-агент, `~/.ssh`, credential helper); учётные данные SSH-сессии Synex в процесс git не передаются. Поэтому приватный remote должен быть доступен с самого сервера.
+
+`payload.timeout` — лимит на одну команду git в секундах (`1`…`3600`, по умолчанию `120`). По таймауту удалённый процесс отменяется (TERM, затем KILL), а ответ приходит с кодом `git_timeout`. Долгие действия также поддерживают `cancel` с `target_id` = id SSH-сессии. У shell-команды в `git_deploy` свой default — `600` секунд.
+
+Общие поля payload:
+
+| Поле                                       | Где используется                                                                              | Описание                                                                          |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `remote_path`                              | почти везде                                                                                   | Папка репозитория на сервере: абсолютный путь, `~/app` или путь от домашней папки |
+| `local_path`                               | `git_clone`, `git_init`                                                                       | Папка назначения для clone/init                                                   |
+| `url`                                      | `git_clone`                                                                                   | URL или путь к репозиторию                                                        |
+| `branch`                                   | `git_push`, `git_checkout`, `git_branch_create`, `git_branch_delete`, `git_clone`, `git_init` | Имя ветки                                                                         |
+| `remote`                                   | `git_push`                                                                                    | Имя remote, например `origin`                                                     |
+| `message`                                  | `git_commit`, `git_stash_save`, `git_tag_create`                                              | Сообщение коммита, stash или тега                                                 |
+| `paths`                                    | `git_add`, `git_diff`                                                                         | Пути относительно репозитория                                                     |
+| `revision`                                 | `git_log`, `git_diff`, `git_reset`                                                            | Ревизия или диапазон, например `HEAD~3` или `origin/main..HEAD`                   |
+| `start_point`                              | `git_checkout`, `git_branch_create`                                                           | Начальная точка новой ветки                                                       |
+| `limit`                                    | `git_log`                                                                                     | Сколько коммитов вернуть, `1`…`500`, по умолчанию `20`                            |
+| `depth`, `recursive`                       | `git_clone`                                                                                   | Глубина shallow clone и подмодули                                                 |
+| `all`, `update`                            | `git_add`, `git_commit`                                                                       | `add -A` / `add -u`; для commit — `-a`                                            |
+| `amend`, `allow_empty`, `no_verify`        | `git_commit`                                                                                  | Флаги коммита                                                                     |
+| `create`, `force`                          | `git_checkout`, `git_branch_delete`, `git_tag_create`                                         | Создать ветку, принудительно удалить ветку/тег                                    |
+| `staged`, `stat`                           | `git_diff`                                                                                    | Сравнить индекс; показать diffstat                                                |
+| `hard`, `keep`                             | `git_reset`                                                                                   | Режим reset                                                                       |
+| `include_untracked`                        | `git_stash_save`                                                                              | Включить неотслеживаемые файлы (`-u`)                                             |
+| `index`                                    | `git_stash_pop`, `git_stash_apply`, `git_stash_drop`                                          | Номер stash, по умолчанию `0`                                                     |
+| `tag`                                      | `git_tag_create`, `git_tag_delete`                                                            | Имя тега                                                                          |
+| `set_upstream`, `force_with_lease`, `tags` | `git_push`                                                                                    | Флаги push; force использует `--force-with-lease`, а не `--force`                 |
+| `only_if_updated`                          | `git_deploy`                                                                                  | Выполнять команду деплоя только если pull принёс коммиты                          |
+
+Действия:
+
+| Действие                                               | Обязательный payload                                | `stdout` (JSON)                                                                                           |
+| ------------------------------------------------------ | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `git_status`                                           | `remote_path`                                       | `GitStatus`: `path`, ветка, upstream, ahead/behind, изменения и последний коммит                          |
+| `git_log`                                              | `remote_path`                                       | массив коммитов (`hash`, `short_hash`, `author_name`, `author_email`, `date`, `subject`)                  |
+| `git_diff`                                             | `remote_path`                                       | `{"has_changes": bool, "output": {exit_code, stdout, stderr}}`; код 1 означает «есть изменения»           |
+| `git_fetch`                                            | `remote_path`                                       | `GitStatus` после `fetch --prune`                                                                         |
+| `git_pull`                                             | `remote_path`                                       | `{"path", "before", "after", "updated", "commits", "output"}`; только `--ff-only`                         |
+| `git_push`                                             | `remote_path`                                       | `{"output", "status"}`                                                                                    |
+| `git_clone`                                            | `url`, `local_path`                                 | `{"url", "path", "output"}`                                                                               |
+| `git_init`                                             | `local_path`                                        | `{"output", "status"}`                                                                                    |
+| `git_add`                                              | `remote_path`, `paths` или `all`/`update`           | `{"output", "status"}`                                                                                    |
+| `git_commit`                                           | `remote_path`, `message` (можно без него с `amend`) | `{"output", "status"}`                                                                                    |
+| `git_checkout`                                         | `remote_path`, `branch`                             | `{"output", "status"}`                                                                                    |
+| `git_branch_list`                                      | `remote_path`                                       | массив `{name, current, upstream}`                                                                        |
+| `git_branch_create`                                    | `remote_path`, `branch`                             | `{exit_code, stdout, stderr}`                                                                             |
+| `git_branch_delete`                                    | `remote_path`, `branch`                             | `{"output", "status"}`                                                                                    |
+| `git_reset`                                            | `remote_path`                                       | `{"output", "status"}`                                                                                    |
+| `git_stash_list`                                       | `remote_path`                                       | массив строк stash                                                                                        |
+| `git_stash_save`                                       | `remote_path`                                       | `{"output", "status"}`                                                                                    |
+| `git_stash_pop` / `git_stash_apply` / `git_stash_drop` | `remote_path`                                       | `{"output", "status"}`                                                                                    |
+| `git_tag_list`                                         | `remote_path`                                       | массив имён тегов                                                                                         |
+| `git_tag_create`                                       | `remote_path`, `tag`                                | `{exit_code, stdout, stderr}`                                                                             |
+| `git_tag_delete`                                       | `remote_path`, `tag`                                | `{exit_code, stdout, stderr}`                                                                             |
+| `git_remote_list`                                      | `remote_path`                                       | массив `{name, url, kind}`, `kind` — `fetch` или `push`                                                   |
+| `git_deploy`                                           | `remote_path`                                       | `{"path", "ok", "pull", "command"}`; сначала pull, затем необязательная shell-команда в папке репозитория |
+
+Примеры:
+
+```json
+{"id": "sess-1", "action": "git_status", "payload": {"remote_path": "~/app"}}
+{"id": "sess-1", "action": "git_pull", "payload": {"remote_path": "~/app", "timeout": 180}}
+{"id": "sess-1", "action": "git_commit", "payload": {"remote_path": "~/app", "message": "Deploy API", "all": true}}
+{"id": "sess-1", "action": "git_push", "payload": {"remote_path": "~/app", "remote": "origin", "branch": "main", "set_upstream": true}}
+{"id": "sess-1", "action": "git_clone", "payload": {"url": "git@example.com:team/app.git", "local_path": "~/app", "depth": 1, "recursive": true}}
+{"id": "sess-1", "action": "git_deploy", "payload": {"remote_path": "~/app", "command": "docker compose up -d --build", "only_if_updated": true, "timeout": 600}}
+```
+
+`git_deploy` отвечает статусом воркера `"ok"` даже если команда после pull завершилась с ошибкой: смотрите `ok`, `command.exit_code` и `command.timed_out`. У команды по таймауту `exit_code: 124` и пустой вывод. Команда деплоя передаётся в shell сервера как есть; используйте её только с доверенным вводом.
+
+#### Ошибки Git
+
+Ответ с ошибкой имеет `status: "error"`, а `stderr` начинается с кода:
+
+| Код                                           | Значение                                                          |
+| --------------------------------------------- | ----------------------------------------------------------------- |
+| `git_not_installed`                           | На сервере нет `git`                                              |
+| `git_path_not_found`                          | Папки репозитория не существует                                   |
+| `git_not_a_repository`                        | Папка не является git-репозиторием                                |
+| `git_timeout`                                 | Команда не уложилась в лимит                                      |
+| `git_remote_unavailable`                      | Remote недоступен или нет доступа (SSH-ключ, логин, DNS, сеть)    |
+| `git_local_changes`                           | Локальные изменения будут перезаписаны; сначала commit или stash  |
+| `git_not_fast_forward`                        | `pull --ff-only` не может перемотать ветку на сервере             |
+| `git_no_upstream`                             | У ветки нет upstream для pull или push                            |
+| `git_detached_head`                           | Репозиторий в состоянии detached HEAD                             |
+| `git_conflict`                                | Merge или stash apply дал конфликты                               |
+| `git_nothing_to_commit`                       | Коммитить нечего                                                  |
+| `git_identity_unknown`                        | На сервере не настроены `user.name` / `user.email`                |
+| `git_branch_exists` / `git_branch_not_merged` | Конфликт при создании или удалении ветки                          |
+| `git_tag_exists`                              | Тег уже существует (используйте `force`, чтобы заменить)          |
+| `git_push_rejected`                           | Remote отклонил push (non-fast-forward, protected branch, hook)   |
+| `git_no_commits`                              | В репозитории ещё нет коммитов                                    |
+| `git_stash_empty`                             | Записей stash нет                                                 |
+| `git_path_exists`                             | Папка назначения для clone уже существует и не пуста              |
+| `git_ref_not_found`                           | Ревизия, ветка или путь не разрешились                            |
+| `git_invalid_argument`                        | Обязательный путь/ветка/тег пуст или содержит управляющие символы |
+| `git_message_required`                        | Для коммита нужно сообщение, кроме `amend` с `--no-edit`          |
+
+Пример: `stderr: "git_not_a_repository: ~/app is not a git repository: fatal: not a git repository (or any of the parent directories): .git"`.
+
 ## 6. Примеры на Python
 
 Полный рабочий клиент с тестами лежит в `core/rust_tests.py`. Ниже — минимум, которого достаточно для вызова воркера.
@@ -806,6 +909,7 @@ SFTP-действия используют ту же SSH-сессию, что и
 - перемещение папки (`sftp_move_dir`);
 - отмена действий: `cancel` с `target_id`, `status: "cancelled"`, `ssh_exec` — TERM → KILL через 3 с, SFTP-передачи обрываются сразу; IPC читается параллельно с выполнением действий (запись ответов под общим `Mutex`); при обрыве IPC все действия отменяются;
 - интерактивный PTY: `ssh_pty_open` стримит вывод терминала кадрами `status: "progress"`, `ssh_pty_input`, `ssh_pty_resize`, `ssh_pty_signal`, `ssh_pty_close`, один PTY на SSH-сессию, backpressure и UTF-8 на границах пакетов; отмена через `cancel`/`ssh_disconnect`;
+- Git-действия (`git_status`, `git_log`, `git_diff`, `git_fetch`, `git_pull`, `git_push`, `git_clone`, `git_init`, `git_add`, `git_commit`, `git_checkout`, `git_branch_*`, `git_reset`, `git_stash_*`, `git_tag_*`, `git_remote_list`, `git_deploy`) с JSON-ответами, кодами `git_*`, таймаутами и отменой;
 - Docker через SSH-туннель к `/var/run/docker.sock` (bollard, `direct-streamlocal@openssh.com`), действия `docker_*`, коды `docker_*`, живой лог через `docker_logs` с `follow`.
 
 **Не сделано:**
@@ -813,11 +917,11 @@ SFTP-действия используют ту же SSH-сессию, что и
 - **Прогресс SFTP** (промежуточные кадры `status: "progress"`).
 - **Переиспользование SFTP-канала** в рамках сессии.
 - **Передача папок** (`sftp_upload_dir`, `sftp_download_dir`).
-- **Сборки под musl**.
+- **musl в релизных пакетах**. CI собирает `x86_64-unknown-linux-musl` в `rust.yml`; релиз по-прежнему поставляет Linux-воркер на glibc.
 
 ### Интеграция с Synex
 
-Готовые воркеры Windows x64, Linux x64, macOS Intel и Apple Silicon поставляются с Synex. Backend передаёт подтверждённый `host_key_fingerprint` и вызывает `docker_*` через IPC. Экран Docker из 0.5.0 использует API Backend.
+Готовые воркеры Windows x64, Linux x64, macOS Intel и Apple Silicon поставляются с Synex. Backend передаёт подтверждённый `host_key_fingerprint` и вызывает `docker_*` через IPC. Экран Docker из 0.5.0 использует API Backend. Плагин Git пока запускает `git` через `ssh_exec`; действия `git_*` готовы для перехода backend на структурированные ответы без изменения IPC-транспорта.
 
 Backend предоставляет [WebSocket для PTY](../RUNNING.ru.md#api-интерактивного-ssh-терминала). Экран Terminal использует командный режим. PTY WebSocket работает через отдельное IPC-подключение служебной SSH-сессии. Если после подтверждения отмены нет финального события `closed`, Backend завершает ожидание по тайм-ауту и освобождает служебную сессию. В Core остаются потоковые ответы обычного SSH, отдельный `synex_plugin_host`, переиспользование SFTP-канала, метаданные цели ссылок и восстановление UTF-8 на границах чанков Docker.
 
@@ -899,6 +1003,7 @@ CPU считается по двум замерам Docker подряд (око�
 - Промежуточные кадры: `status: "progress"`, `stdout` — JSON `{lines, next_since}` (только новые строки).
 
 Docker может присвоить строкам stdout и stderr одинаковое время. `next_since` — временная граница, а для различения таких строк нужен курсор с позицией внутри одной временной метки.
+
 - Финал: `status: "cancelled"` (если остановили через `cancel` с `target_id` = id сессии) или `status: "ok"` (поток закрыл сам демон, например контейнер остановился).
 - Заказчик должен уметь принимать кадры с одинаковым `id` много раз.
 

@@ -160,8 +160,11 @@ impl SshSession {
         let mut channel = self.session.channel_open_session().await?;
         channel.exec(true, command).await?;
 
-        let mut stdout = String::new();
-        let mut stderr = String::new();
+        // Копим байты, а не строки: многобайтный UTF-8 символ может быть разрезан
+        // между SSH-пакетами. Декодируем один раз в конце, иначе from_utf8_lossy
+        // на каждом чанке заменил бы половину символа на U+FFFD.
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
         let mut exit_code = 0;
         let mut was_cancelled = false;
         let mut killed = false;
@@ -193,11 +196,11 @@ impl SshSession {
                 msg = channel.wait() => {
                     match msg {
                         Some(russh::ChannelMsg::Data { data }) => {
-                            stdout.push_str(&String::from_utf8_lossy(&data));
+                            stdout.extend_from_slice(&data);
                         }
                         Some(russh::ChannelMsg::ExtendedData { data, ext }) => {
                             if ext == 1 {
-                                stderr.push_str(&String::from_utf8_lossy(&data));
+                                stderr.extend_from_slice(&data);
                             }
                         }
                         Some(russh::ChannelMsg::ExitStatus { exit_status }) => {
@@ -208,7 +211,7 @@ impl SshSession {
                             error_message,
                             ..
                         }) => {
-                            stderr.push_str(&error_message);
+                            stderr.extend_from_slice(error_message.as_bytes());
                             // По POSIX процесс, убитый сигналом N, возвращает 128 + N
                             exit_code = 128 + signal_number(&signal_name);
                         }
@@ -225,8 +228,8 @@ impl SshSession {
             Err(SynexError::Cancelled)
         } else {
             Ok(SshOutput {
-                stdout,
-                stderr,
+                stdout: String::from_utf8_lossy(&stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&stderr).into_owned(),
                 exit_code,
             })
         }

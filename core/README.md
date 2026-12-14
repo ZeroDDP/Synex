@@ -481,6 +481,109 @@ All four reply with `status: "ok"` and an empty payload when the operation reach
 - `ssh_disconnect` and an IPC disconnect cancel the PTY before the SSH session is closed.
 - After `closed`, opening a PTY with the same session id is allowed again.
 
+### 5.7. Git — repositories on the server
+
+Git actions run `git` inside an existing SSH session, like `sftp_*` and `ssh_exec`. They do not open an SFTP channel. The SSH session is addressed by the **request `id`** (the same id used by `ssh_connect` and `ssh_exec`); the repository path is `payload.remote_path`. Send one git action per session at a time, exactly like `ssh_exec` and `sftp_*`: the request id is the session id, so concurrent requests would share the response queue. `cancel` with `target_id` = the session id stops the current git action. Every command runs with `LC_ALL=C GIT_TERMINAL_PROMPT=0`, so messages stay in English for error classification and git never prompts for credentials in a non-interactive channel. Git on the server uses the server's own credentials (SSH agent, `~/.ssh`, credential helper); Synex SSH credentials are not forwarded to the git process. A private remote must therefore be reachable from the server itself.
+
+`payload.timeout` is the limit for one git command in seconds (`1`…`3600`, default `120`). A timeout cancels the remote process (TERM, then KILL) and returns the error code `git_timeout`. Long actions also support `cancel` with `target_id` = the SSH session id. The shell command in `git_deploy` has its own default of `600` seconds.
+
+Common payload fields:
+
+| Field                                      | Used by                                                                                       | Description                                                                              |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `remote_path`                              | almost all                                                                                    | Repository directory on the server: absolute, `~/app`, or relative to the home directory |
+| `local_path`                               | `git_clone`, `git_init`                                                                       | Destination directory for clone/init                                                     |
+| `url`                                      | `git_clone`                                                                                   | Repository URL or path                                                                   |
+| `branch`                                   | `git_push`, `git_checkout`, `git_branch_create`, `git_branch_delete`, `git_clone`, `git_init` | Branch name                                                                              |
+| `remote`                                   | `git_push`                                                                                    | Remote name, for example `origin`                                                        |
+| `message`                                  | `git_commit`, `git_stash_save`, `git_tag_create`                                              | Commit, stash or tag message                                                             |
+| `paths`                                    | `git_add`, `git_diff`                                                                         | Paths relative to the repository                                                         |
+| `revision`                                 | `git_log`, `git_diff`, `git_reset`                                                            | Revision or range, for example `HEAD~3` or `origin/main..HEAD`                           |
+| `start_point`                              | `git_checkout`, `git_branch_create`                                                           | Start point for a new branch                                                             |
+| `limit`                                    | `git_log`                                                                                     | Number of commits, `1`…`500`, default `20`                                               |
+| `depth`, `recursive`                       | `git_clone`                                                                                   | Shallow clone depth and submodules                                                       |
+| `all`, `update`                            | `git_add`, `git_commit`                                                                       | `add -A` / `add -u`; for commit, `-a`                                                    |
+| `amend`, `allow_empty`, `no_verify`        | `git_commit`                                                                                  | Commit flags                                                                             |
+| `create`, `force`                          | `git_checkout`, `git_branch_delete`, `git_tag_create`                                         | Create a branch, force delete/tag                                                        |
+| `staged`, `stat`                           | `git_diff`                                                                                    | Compare the index; show a diffstat                                                       |
+| `hard`, `keep`                             | `git_reset`                                                                                   | Reset mode                                                                               |
+| `include_untracked`                        | `git_stash_save`                                                                              | Include untracked files (`-u`)                                                           |
+| `index`                                    | `git_stash_pop`, `git_stash_apply`, `git_stash_drop`                                          | Stash index, default `0`                                                                 |
+| `tag`                                      | `git_tag_create`, `git_tag_delete`                                                            | Tag name                                                                                 |
+| `set_upstream`, `force_with_lease`, `tags` | `git_push`                                                                                    | Push flags; force uses `--force-with-lease`, not plain `--force`                         |
+| `only_if_updated`                          | `git_deploy`                                                                                  | Run the deploy command only when pull brought commits                                    |
+
+Actions:
+
+| Action                                                 | Required payload                                 | Response `stdout` (JSON)                                                                                    |
+| ------------------------------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `git_status`                                           | `remote_path`                                    | `GitStatus` with `path`, branch, upstream, ahead/behind, changes and the last commit                        |
+| `git_log`                                              | `remote_path`                                    | array of commits (`hash`, `short_hash`, `author_name`, `author_email`, `date`, `subject`)                   |
+| `git_diff`                                             | `remote_path`                                    | `{"has_changes": bool, "output": {exit_code, stdout, stderr}}`; exit code 1 means there are changes         |
+| `git_fetch`                                            | `remote_path`                                    | `GitStatus` after `fetch --prune`                                                                           |
+| `git_pull`                                             | `remote_path`                                    | `{"path", "before", "after", "updated", "commits", "output"}`; only `--ff-only`                             |
+| `git_push`                                             | `remote_path`                                    | `{"output", "status"}`                                                                                      |
+| `git_clone`                                            | `url`, `local_path`                              | `{"url", "path", "output"}`                                                                                 |
+| `git_init`                                             | `local_path`                                     | `{"output", "status"}`                                                                                      |
+| `git_add`                                              | `remote_path`, `paths` or `all`/`update`         | `{"output", "status"}`                                                                                      |
+| `git_commit`                                           | `remote_path`, `message` (optional with `amend`) | `{"output", "status"}`                                                                                      |
+| `git_checkout`                                         | `remote_path`, `branch`                          | `{"output", "status"}`                                                                                      |
+| `git_branch_list`                                      | `remote_path`                                    | array of `{name, current, upstream}`                                                                        |
+| `git_branch_create`                                    | `remote_path`, `branch`                          | `{exit_code, stdout, stderr}`                                                                               |
+| `git_branch_delete`                                    | `remote_path`, `branch`                          | `{"output", "status"}`                                                                                      |
+| `git_reset`                                            | `remote_path`                                    | `{"output", "status"}`                                                                                      |
+| `git_stash_list`                                       | `remote_path`                                    | array of stash lines                                                                                        |
+| `git_stash_save`                                       | `remote_path`                                    | `{"output", "status"}`                                                                                      |
+| `git_stash_pop` / `git_stash_apply` / `git_stash_drop` | `remote_path`                                    | `{"output", "status"}`                                                                                      |
+| `git_tag_list`                                         | `remote_path`                                    | array of tag names                                                                                          |
+| `git_tag_create`                                       | `remote_path`, `tag`                             | `{exit_code, stdout, stderr}`                                                                               |
+| `git_tag_delete`                                       | `remote_path`, `tag`                             | `{exit_code, stdout, stderr}`                                                                               |
+| `git_remote_list`                                      | `remote_path`                                    | array of `{name, url, kind}`, `kind` is `fetch` or `push`                                                   |
+| `git_deploy`                                           | `remote_path`                                    | `{"path", "ok", "pull", "command"}`; pull first, then an optional shell command in the repository directory |
+
+Examples:
+
+```json
+{"id": "sess-1", "action": "git_status", "payload": {"remote_path": "~/app"}}
+{"id": "sess-1", "action": "git_pull", "payload": {"remote_path": "~/app", "timeout": 180}}
+{"id": "sess-1", "action": "git_commit", "payload": {"remote_path": "~/app", "message": "Deploy API", "all": true}}
+{"id": "sess-1", "action": "git_push", "payload": {"remote_path": "~/app", "remote": "origin", "branch": "main", "set_upstream": true}}
+{"id": "sess-1", "action": "git_clone", "payload": {"url": "git@example.com:team/app.git", "local_path": "~/app", "depth": 1, "recursive": true}}
+{"id": "sess-1", "action": "git_deploy", "payload": {"remote_path": "~/app", "command": "docker compose up -d --build", "only_if_updated": true, "timeout": 600}}
+```
+
+`git_deploy` returns worker status `"ok"` even when the post-pull command fails: check `ok`, `command.exit_code` and `command.timed_out`. A timed-out command has `exit_code: 124` and an empty output. The deploy command is passed to the server shell as-is; use it only with trusted input.
+
+#### Git errors
+
+An error response has `status: "error"` and starts `stderr` with a code:
+
+| Code                                          | Meaning                                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------- |
+| `git_not_installed`                           | `git` is missing on the server                                                  |
+| `git_path_not_found`                          | The repository directory does not exist                                         |
+| `git_not_a_repository`                        | The directory is not a git repository                                           |
+| `git_timeout`                                 | The command did not finish within the limit                                     |
+| `git_remote_unavailable`                      | The remote is unreachable or denied access (SSH key, credentials, DNS, network) |
+| `git_local_changes`                           | Local changes would be overwritten; commit or stash them first                  |
+| `git_not_fast_forward`                        | `pull --ff-only` cannot fast-forward the server branch                          |
+| `git_no_upstream`                             | The branch has no upstream to pull from or push to                              |
+| `git_detached_head`                           | The repository is in detached HEAD state                                        |
+| `git_conflict`                                | Merge or stash apply produced conflicts                                         |
+| `git_nothing_to_commit`                       | There is nothing to commit                                                      |
+| `git_identity_unknown`                        | `user.name` / `user.email` are not configured on the server                     |
+| `git_branch_exists` / `git_branch_not_merged` | Branch creation or deletion conflict                                            |
+| `git_tag_exists`                              | The tag already exists (use `force` to replace it)                              |
+| `git_push_rejected`                           | The remote rejected the push (non-fast-forward, protected branch, hook)         |
+| `git_no_commits`                              | The repository has no commits yet                                               |
+| `git_stash_empty`                             | There are no stash entries                                                      |
+| `git_path_exists`                             | The clone destination already exists and is not empty                           |
+| `git_ref_not_found`                           | A revision, branch or path did not resolve                                      |
+| `git_invalid_argument`                        | A required path/branch/tag is empty or contains control characters              |
+| `git_message_required`                        | A commit needs a message unless `amend` is used with `--no-edit`                |
+
+Example: `stderr: "git_not_a_repository: ~/app is not a git repository: fatal: not a git repository (or any of the parent directories): .git"`.
+
 ## 6. Python examples
 
 A complete working client with tests lives in `core/rust_tests.py`. Below is the minimum required to talk to the worker.
@@ -808,6 +911,7 @@ The tests do not cover this scenario automatically.
 - directory move (`sftp_move_dir`);
 - action cancellation: `cancel` with `target_id`, `status: "cancelled"`, `ssh_exec` — TERM → KILL after 3 s, SFTP transfers stop immediately; IPC is read concurrently with actions (responses are written under a shared `Mutex`); on IPC disconnect all actions are cancelled;
 - interactive PTY: `ssh_pty_open` streams terminal output as `status: "progress"` frames, `ssh_pty_input`, `ssh_pty_resize`, `ssh_pty_signal`, `ssh_pty_close`, one PTY per SSH session, backpressure and UTF-8 across packet boundaries; cancellation through `cancel`/`ssh_disconnect`;
+- Git actions (`git_status`, `git_log`, `git_diff`, `git_fetch`, `git_pull`, `git_push`, `git_clone`, `git_init`, `git_add`, `git_commit`, `git_checkout`, `git_branch_*`, `git_reset`, `git_stash_*`, `git_tag_*`, `git_remote_list`, `git_deploy`) with JSON responses, `git_*` error codes, per-command timeouts and cancellation;
 - Docker over an SSH tunnel to `/var/run/docker.sock` (bollard, `direct-streamlocal@openssh.com`), `docker_*` actions and error codes, live logs via `docker_logs` with `follow`.
 
 **Not done:**
@@ -815,9 +919,9 @@ The tests do not cover this scenario automatically.
 - **SFTP progress** (intermediate frames with `status: "progress"`).
 - **SFTP channel reuse** within a session.
 - **Folder transfer** (`sftp_upload_dir`, `sftp_download_dir`).
-- **musl builds**. Desktop releases include Windows x64, Linux x64, Intel Mac and Apple Silicon workers.
+- **musl in desktop release packages**. CI builds `x86_64-unknown-linux-musl` in `rust.yml`; the release still ships the glibc Linux worker.
 
-The backend passes the confirmed `host_key_fingerprint` to the worker and routes Docker operations through `docker_*` IPC. The Docker screen added in 0.5.0 uses the backend API.
+The backend passes the confirmed `host_key_fingerprint` to the worker and routes Docker operations through `docker_*` IPC. The Docker screen added in 0.5.0 uses the backend API. The Git plugin still runs `git` through `ssh_exec`; the `git_*` actions are ready for the backend to switch to structured responses without changing the IPC transport.
 
 Backend exposes a PTY WebSocket described in [RUNNING.md](../RUNNING.md#interactive-ssh-terminal-api). The desktop Terminal screen uses command mode. The PTY WebSocket uses a dedicated IPC connection for its companion SSH session. If cancellation is acknowledged without a final `closed` event, backend times out and releases the companion. Core follow-ups include output streaming for regular SSH commands, a separate `synex_plugin_host`, reusable SFTP channels, link-target metadata and preserving UTF-8 across Docker chunks.
 
@@ -899,6 +1003,7 @@ The probe runs through `ssh_exec` (`test -S`, `test -w`, `command -v docker`), b
 - Intermediate frames: `status: "progress"` with `stdout` set to JSON `{lines, next_since}` (new lines only).
 
 Docker can timestamp stdout and stderr records identically. `next_since` is a time boundary. Resuming within a set of records that share a timestamp requires a cursor with a position within that set.
+
 - Final frame: `status: "cancelled"` (stopped by `cancel` with `target_id` equal to the session id) or `status: "ok"` (the daemon closed the stream, e.g. the container stopped).
 - The client must accept several frames with the same `id`.
 

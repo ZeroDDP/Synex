@@ -4,9 +4,10 @@ use std::env;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use synex_core::docker;
 use synex_core::errors::{Result as SynexResult, SynexError};
+use synex_core::git::Git;
 use synex_core::pty_ssh::{PtyCloseReason, PtyEvent, PtyOptions, PtySession};
 use synex_core::sftp::Sftp;
 use synex_core::ssh::SshSession;
@@ -36,6 +37,10 @@ enum PtyEntry {
 }
 
 type PtySessions = Arc<Mutex<HashMap<String, PtyEntry>>>;
+
+// Сессии одного IPC-подключения: ключ — id из ssh_connect, значение — сессия под
+// собственным Mutex. Именно id сессии используют ssh_exec, monitor и sftp_*.
+type Sessions = Arc<Mutex<HashMap<String, Arc<Mutex<SshSession>>>>>;
 
 // Действие над сессией, упакованное в задачу: сам код получает уже залоченную сессию.
 type SessionAction<'a> = Pin<Box<dyn Future<Output = SynexResult<ResponsePayload>> + Send + 'a>>;
@@ -92,6 +97,34 @@ struct RequestPayload {
     follow: Option<bool>,
     force: Option<bool>,
     volumes: Option<bool>,
+
+    // Git. Как и sftp_*, действия адресуют SSH-сессию через id запроса.
+    url: Option<String>,
+    remote: Option<String>,
+    branch: Option<String>,
+    message: Option<String>,
+    paths: Option<Vec<String>>,
+    revision: Option<String>,
+    start_point: Option<String>,
+    limit: Option<u32>,
+    depth: Option<u32>,
+    recursive: Option<bool>,
+    set_upstream: Option<bool>,
+    force_with_lease: Option<bool>,
+    tags: Option<bool>,
+    amend: Option<bool>,
+    allow_empty: Option<bool>,
+    no_verify: Option<bool>,
+    include_untracked: Option<bool>,
+    update: Option<bool>,
+    hard: Option<bool>,
+    keep: Option<bool>,
+    stat: Option<bool>,
+    staged: Option<bool>,
+    create: Option<bool>,
+    index: Option<u32>,
+    tag: Option<String>,
+    only_if_updated: Option<bool>,
 }
 
 #[derive(Serialize, Debug)]
@@ -215,8 +248,7 @@ async fn handle_client<T>(stream: T)
 where
     T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let sessions: Arc<Mutex<HashMap<String, Arc<Mutex<SshSession>>>>> =
-        Arc::new(Mutex::new(HashMap::<String, Arc<Mutex<SshSession>>>::new()));
+    let sessions: Sessions = Arc::new(Mutex::new(HashMap::<String, Arc<Mutex<SshSession>>>::new()));
     let cancel_tokens: CancelTokens = Arc::new(Mutex::new(HashMap::new()));
     let ptys: PtySessions = Arc::new(Mutex::new(HashMap::new()));
 
@@ -1188,6 +1220,928 @@ where
                 })
                 .await;
             }
+            "git_status" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let status = git.status(&path, cancel, timeout).await?;
+                            json_payload(&status)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_log" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let limit = req.payload.limit.unwrap_or(20);
+                let revision = req.payload.revision.clone();
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let commits = git
+                                .log(&path, limit, revision.as_deref(), cancel, timeout)
+                                .await?;
+                            json_payload(&commits)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_diff" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let staged = req.payload.staged.unwrap_or(false);
+                let stat = req.payload.stat.unwrap_or(false);
+                let revision = req.payload.revision.clone();
+                let paths = req.payload.paths.clone().unwrap_or_default();
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let diff = git
+                                .diff(
+                                    &path,
+                                    staged,
+                                    revision.as_deref(),
+                                    &paths,
+                                    stat,
+                                    cancel,
+                                    timeout,
+                                )
+                                .await?;
+                            json_payload(&diff)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_fetch" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let status = git.fetch(&path, cancel, timeout).await?;
+                            json_payload(&status)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_pull" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let pull = git.pull(&path, cancel, timeout).await?;
+                            json_payload(&pull)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_push" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let remote = req.payload.remote.clone();
+                let branch = req.payload.branch.clone();
+                let set_upstream = req.payload.set_upstream.unwrap_or(false);
+                let force_with_lease = req.payload.force_with_lease.unwrap_or(false);
+                let tags = req.payload.tags.unwrap_or(false);
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result = git
+                                .push(
+                                    &path,
+                                    remote.as_deref(),
+                                    branch.as_deref(),
+                                    set_upstream,
+                                    force_with_lease,
+                                    tags,
+                                    cancel,
+                                    timeout,
+                                )
+                                .await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_clone" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(url) = req.payload.url.clone().filter(|url| !url.is_empty()) else {
+                    send_error(&writer, &req.id, "Missing 'url' in payload").await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .local_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing destination path in payload").await;
+                    continue;
+                };
+                let branch = req.payload.branch.clone();
+                let depth = req.payload.depth;
+                let recursive = req.payload.recursive.unwrap_or(false);
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result = git
+                                .clone(
+                                    &url,
+                                    &path,
+                                    branch.as_deref(),
+                                    depth,
+                                    recursive,
+                                    cancel,
+                                    timeout,
+                                )
+                                .await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_init" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .local_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let branch = req.payload.branch.clone();
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result =
+                                git.init(&path, branch.as_deref(), cancel, timeout).await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_add" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let paths = req.payload.paths.clone().unwrap_or_default();
+                let all = req.payload.all.unwrap_or(false);
+                let update = req.payload.update.unwrap_or(false);
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result =
+                                git.add(&path, &paths, all, update, cancel, timeout).await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_commit" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let message = req.payload.message.clone();
+                let all = req.payload.all.unwrap_or(false);
+                let amend = req.payload.amend.unwrap_or(false);
+                let allow_empty = req.payload.allow_empty.unwrap_or(false);
+                let no_verify = req.payload.no_verify.unwrap_or(false);
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result = git
+                                .commit(
+                                    &path,
+                                    message.as_deref(),
+                                    all,
+                                    amend,
+                                    allow_empty,
+                                    no_verify,
+                                    cancel,
+                                    timeout,
+                                )
+                                .await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_checkout" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let Some(target) = req
+                    .payload
+                    .branch
+                    .clone()
+                    .filter(|branch| !branch.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing 'branch' in payload").await;
+                    continue;
+                };
+                let create = req.payload.create.unwrap_or(false);
+                let start_point = req.payload.start_point.clone();
+                let force = req.payload.force.unwrap_or(false);
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result = git
+                                .checkout(
+                                    &path,
+                                    &target,
+                                    create,
+                                    start_point.as_deref(),
+                                    force,
+                                    cancel,
+                                    timeout,
+                                )
+                                .await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_branch_list" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let branches = git.branch_list(&path, cancel, timeout).await?;
+                            json_payload(&branches)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_branch_create" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let Some(branch) = req
+                    .payload
+                    .branch
+                    .clone()
+                    .filter(|branch| !branch.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing 'branch' in payload").await;
+                    continue;
+                };
+                let start_point = req.payload.start_point.clone();
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let output = git
+                                .branch_create(
+                                    &path,
+                                    &branch,
+                                    start_point.as_deref(),
+                                    cancel,
+                                    timeout,
+                                )
+                                .await?;
+                            json_payload(&output)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_branch_delete" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let Some(branch) = req
+                    .payload
+                    .branch
+                    .clone()
+                    .filter(|branch| !branch.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing 'branch' in payload").await;
+                    continue;
+                };
+                let force = req.payload.force.unwrap_or(false);
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result = git
+                                .branch_delete(&path, &branch, force, cancel, timeout)
+                                .await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_reset" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let revision = req.payload.revision.clone();
+                let hard = req.payload.hard.unwrap_or(false);
+                let keep = req.payload.keep.unwrap_or(false);
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result = git
+                                .reset(&path, revision.as_deref(), hard, keep, cancel, timeout)
+                                .await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_stash_list" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let stashes = git.stash_list(&path, cancel, timeout).await?;
+                            json_payload(&stashes)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_stash_save" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let message = req.payload.message.clone();
+                let include_untracked = req.payload.include_untracked.unwrap_or(false);
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result = git
+                                .stash_save(
+                                    &path,
+                                    message.as_deref(),
+                                    include_untracked,
+                                    cancel,
+                                    timeout,
+                                )
+                                .await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_stash_pop" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let index = req.payload.index;
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result = git.stash_pop(&path, index, cancel, timeout).await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_stash_apply" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let index = req.payload.index;
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result = git.stash_apply(&path, index, cancel, timeout).await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_stash_drop" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let index = req.payload.index;
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result = git.stash_drop(&path, index, cancel, timeout).await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_tag_list" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let tags = git.tag_list(&path, cancel, timeout).await?;
+                            json_payload(&tags)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_tag_create" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let Some(tag) = req.payload.tag.clone().filter(|tag| !tag.is_empty()) else {
+                    send_error(&writer, &req.id, "Missing 'tag' in payload").await;
+                    continue;
+                };
+                let message = req.payload.message.clone();
+                let force = req.payload.force.unwrap_or(false);
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let output = git
+                                .tag_create(&path, &tag, message.as_deref(), force, cancel, timeout)
+                                .await?;
+                            json_payload(&output)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_tag_delete" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let Some(tag) = req.payload.tag.clone().filter(|tag| !tag.is_empty()) else {
+                    send_error(&writer, &req.id, "Missing 'tag' in payload").await;
+                    continue;
+                };
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let output = git.tag_delete(&path, &tag, cancel, timeout).await?;
+                            json_payload(&output)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_remote_list" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let timeout = git_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let remotes = git.remote_list(&path, cancel, timeout).await?;
+                            json_payload(&remotes)
+                        })
+                    },
+                )
+                .await;
+            }
+            "git_deploy" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|path| !path.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing repository path in payload").await;
+                    continue;
+                };
+                let command = req.payload.command.clone();
+                let only_if_updated = req.payload.only_if_updated.unwrap_or(false);
+                // У команды деплоя другой разумный default, чем у одной команды git:
+                // сборка и перезапуск сервисов обычно дольше 120 с.
+                let command_timeout = Duration::from_secs(
+                    req.payload
+                        .timeout
+                        .map(|value| value.clamp(1, 3600))
+                        .unwrap_or(600) as u64,
+                );
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut git = Git::new(sess);
+                            let result = git
+                                .deploy(
+                                    &path,
+                                    command.as_deref(),
+                                    only_if_updated,
+                                    command_timeout,
+                                    cancel,
+                                )
+                                .await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
             "docker_info" => {
                 let session_arc = match get_session(&sessions, &req.id).await {
                     Some(session) => session,
@@ -1597,6 +2551,76 @@ where
     }
 }
 
+// Выполняет действие над сессией в отдельной задаче, но с токеном отмены.
+// Токен регистрируется до запуска задачи: `cancel` увидит его, даже пока задача
+// ждёт освобождения занятой сессии.
+async fn spawn_cancellable_session_action<T, F>(
+    writer: SharedWriter<T>,
+    session_arc: Arc<Mutex<SshSession>>,
+    cancel_tokens: CancelTokens,
+    req_id: String,
+    action: F,
+) where
+    T: AsyncWrite + Unpin + Send + 'static,
+    F: for<'a> FnOnce(&'a mut SshSession, &'a CancellationToken) -> SessionAction<'a>
+        + Send
+        + 'static,
+{
+    let token = CancellationToken::new();
+    cancel_tokens
+        .lock()
+        .await
+        .insert(req_id.clone(), token.clone());
+
+    tokio::spawn(async move {
+        let result = {
+            let mut sess = session_arc.lock().await;
+            action(&mut sess, &token).await
+        };
+        cancel_tokens.lock().await.remove(&req_id);
+
+        match result {
+            Ok(payload) => {
+                send_response(
+                    &writer,
+                    Response {
+                        id: req_id,
+                        status: "ok".to_string(),
+                        payload,
+                    },
+                )
+                .await;
+            }
+            Err(SynexError::Cancelled) => {
+                send_response(
+                    &writer,
+                    Response {
+                        id: req_id,
+                        status: "cancelled".to_string(),
+                        payload: ok_payload(String::new()),
+                    },
+                )
+                .await;
+            }
+            Err(err) => send_error(&writer, &req_id, &err.to_string()).await,
+        }
+    });
+}
+
+// Таймаут git в секундах: по умолчанию 120 с, как DEFAULT_TIMEOUT в synex_core::git.
+// Явный timeout из payload ограничивается разумными 1…3600 с.
+fn git_timeout(seconds: Option<i32>) -> Option<Duration> {
+    Some(Duration::from_secs(
+        seconds.map(|value| value.clamp(1, 3600)).unwrap_or(120) as u64,
+    ))
+}
+
+fn json_payload<T: Serialize>(value: &T) -> SynexResult<ResponsePayload> {
+    let stdout = serde_json::to_string(value)
+        .map_err(|err| SynexError::Internal(format!("Failed to serialize git response: {err}")))?;
+    Ok(ok_payload(stdout))
+}
+
 // Выполняет действие над сессией в отдельной задаче.
 // Важно: лок сессии берётся внутри задачи, поэтому цикл чтения IPC не ждёт, пока
 // освободится занятая сессия (например, пока идёт `sleep 100`), и `cancel` доходит.
@@ -1904,10 +2928,7 @@ fn parse_metrics_to_json(
     serde_json::to_string(&resp).unwrap_or_else(|_| make_err("Ошибка сериализации JSON"))
 }
 
-async fn get_session(
-    sessions: &Arc<Mutex<HashMap<String, Arc<Mutex<SshSession>>>>>,
-    id: &str,
-) -> Option<Arc<Mutex<SshSession>>> {
+async fn get_session(sessions: &Sessions, id: &str) -> Option<Arc<Mutex<SshSession>>> {
     sessions.lock().await.get(id).cloned()
 }
 

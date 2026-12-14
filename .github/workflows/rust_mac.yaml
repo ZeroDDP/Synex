@@ -15,7 +15,7 @@ jobs:
     runs-on: macos-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v5
 
     - name: Install Rust targets
       run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -51,13 +51,13 @@ jobs:
         lipo -info core/target/universal-apple-darwin/release/synex_worker
 
     - name: Upload universal binary
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: synex-worker-macos-universal
         path: core/target/universal-apple-darwin/release/synex_worker
 
     - name: Upload per-arch binaries
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: synex-worker-macos-per-arch
         path: |

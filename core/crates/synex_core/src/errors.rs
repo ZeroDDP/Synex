@@ -70,6 +70,10 @@ pub enum SynexError {
     // 10. Ошибка Docker. Первый элемент — код из docker_* (он же в начале stderr).
     #[error("{0}: {1}")]
     Docker(&'static str, String),
+
+    // 11. Ошибка Git. Первый элемент — код из git_* (он же в начале stderr).
+    #[error("{0}: {1}")]
+    Git(&'static str, String),
 }
 
 pub type Result<T> = std::result::Result<T, SynexError>;
