@@ -87,6 +87,7 @@ jobs:
         env:
           # Путь не по умолчанию: бэкенд берёт ровно этот файл, без сборки из core/
           RUST_EXECUTABLE_PATH_UNIX: ${{ github.workspace }}/backend/app/core/target/release/synex_worker_linux
+          SYNEX_TEST_REQUIRE_PTY: "1"
       - name: Build the worker from core/
         run: cargo build --release --locked
         working-directory: core
