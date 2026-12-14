@@ -2,29 +2,67 @@ name: Rust
 
 on:
   push:
-    branches: [ "core", "core/**", "core-ipc-worker" ]
+    branches: ["core", "core/**", "core-ipc-worker"]
   pull_request:
-    branches: [ "core", "core/**" ]
+    branches: ["core", "core/**"]
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
-    - name: Build
-      run: cargo build --verbose --release
-      working-directory: ./core
-    - name: Run tests
-      run: cargo test --verbose
-      working-directory: ./core
+      - uses: actions/checkout@v5
+      - name: Build
+        run: cargo build --verbose --release
+        working-directory: ./core
+      - name: Run tests
+        run: cargo test --verbose
+        working-directory: ./core
 
-    - name: Upload binary artifact
-      uses: actions/upload-artifact@v7.0.2
-      with:
-        name: synex-worker-linux
-        path: core/target/release/synex_worker
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: synex-worker-linux
+          path: core/target/release/synex_worker
+
+  musl:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: musl
+
+      # aws-lc-rs (крипто-бэкенд russh) собирается CMake; musl-gcc нужен линкеру.
+      - name: Install musl toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            musl-tools cmake ninja-build perl pkg-config
+
+      - name: Build (musl)
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          AR_x86_64_unknown_linux_musl: ar
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+        run: cargo build --verbose --release --target x86_64-unknown-linux-musl
+        working-directory: ./core
+
+      - name: Check static binary
+        run: |
+          file core/target/x86_64-unknown-linux-musl/release/synex_worker
+          test -x core/target/x86_64-unknown-linux-musl/release/synex_worker
+
+      - name: Upload musl binary
+        uses: actions/upload-artifact@v6
+        with:
+          name: synex-worker-linux-musl
+          path: core/target/x86_64-unknown-linux-musl/release/synex_worker

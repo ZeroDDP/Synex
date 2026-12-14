@@ -1,6 +1,7 @@
 // Объявляем модули. Каждый файл в src/ становится модулем.
 pub mod docker;
 pub mod errors;
+pub mod git;
 pub mod mon;
 pub mod pty_ssh;
 pub mod sftp;
