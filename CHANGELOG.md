@@ -7,6 +7,12 @@ for Windows, Linux and macOS.
 
 [Русская версия](CHANGELOG.ru.md)
 
+## Unreleased
+
+- The Rust worker now exposes Git actions over SSH, including repository inspection, branch and tag operations, staging, commits and deployment. [PR #88](https://github.com/ZeroDDP/Synex/pull/88)
+- The existing Git REST API now sends status, history, fetch, fast-forward pull and deployment requests to the Rust worker. An older worker returns `git_worker_unsupported` with HTTP 503.
+- Updated the bundled workers for Windows x64, Linux x64 and both macOS architectures from the merged Core change. Backend CI exercises Git and interactive PTY with the bundled Linux worker and the source-built worker.
+
 ## [0.8.2] - 2026-12-13
 
 - Files adds drag-and-drop moves for remote entries, drop uploads onto specific folders, `..` navigation and move status. [PR #85](https://github.com/ZeroDDP/Synex/pull/85)

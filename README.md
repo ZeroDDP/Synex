@@ -50,7 +50,7 @@ workspace, and every part of it is a plugin you can switch on or off while the a
 | 📜 | **Logs** | systemd journal with filters by unit, level, time and text, log files from `/var/log`, both live | ✅ | 🚧 |
 | 🐳 | **Docker** | Container actions and recent logs. Live logs are available through the WebSocket API | ✅ | 🚧 |
 | 📁 | **Files** | Remote directory tree, search, moving entries between directories and drop uploads. The API supports a local pane and folder transfers | ✅ | 🚧 |
-| 🚀 | **Git** | Repositories on the server: status, history, fetch, fast-forward pull and deploy with your own command | ✅ | 🚧 |
+| 🚀 | **Git** | The Rust worker runs status, history, fetch, fast-forward pull and deploy over SSH | ✅ | 🚧 |
 | 🧩 | **Plugins** | Every module is a plugin: enable or disable it at runtime, the choice survives a restart | ✅ | — |
 
 ✅ done · 🚧 in progress
@@ -239,22 +239,24 @@ into `main` with green checks. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 - [x] Desktop builds for Windows, Linux and macOS (v0.1.0)
 - [ ] Release Candidate v1.0.0-rc1
 - [x] Cancel SSH commands and companion SFTP transfers in the worker
-- [ ] Linux musl builds of the worker
+- [x] Linux x86_64 musl worker in Core CI
 - [ ] AI assistant integration (v2.0)
 
 <!-- TODO(release): ссылка на CHANGELOG или страницу релизов после v1.0.0-rc1 -->
 
-### Team status for 0.8.2
+### Team status on main
 
 Files accepts local files dropped onto a remote folder and moves remote entries within the active SSH session. Breadcrumbs and the `..` row navigate to parent folders. The screen shows upload and move status. [PR #85](https://github.com/ZeroDDP/Synex/pull/85) · [Changelog](CHANGELOG.md)
 
-| Team | Available | Next steps |
-|---|---|---|
-| Backend | Desktop downloads use a system Save dialog and the Files transfer list. Named uploads require an existing directory. Cancelling a queued transfer marks it cancelled before it starts | Accept PTY with xterm, connect system and file log streaming after Core support lands, test the API with the real plugin host |
-| Core | SSH, SFTP, PTY, cancellation and Docker over SSH. Files uses the existing IPC actions | Deliver the plugin host, stream ordinary SSH commands, reuse SFTP channels and expose link target types. Preserve UTF-8 and handle equal timestamps when resuming Docker logs. Build for musl |
-| Frontend | Local uploads and remote moves by drag and drop, breadcrumb and parent navigation, move status | Handle stale search and navigation responses. Use POSIX paths for names containing backslashes. Connect xterm, native key selection and live Docker logs. Add Git and external plugin screens |
-| Design | Files highlights drop targets and displays move states | Review contrast, keyboard moves, failures and cancellation. Specify PTY and plugin permission states |
-| Release | 0.8.0 shipped for Windows x64, Linux x64 and both macOS architectures. The 0.8.2 matrix adds a separate WebView memory run for Windows and Linux | Check the 0.8.2 matrix and the native download dialog in each packaged app. Test Linux and macOS upgrades with existing profiles. Configure Developer ID and notarization |
+| Team | Available |
+|---|---|
+| Backend | Git REST operations use the Rust worker. The PTY WebSocket handles input, resize, output and cleanup. Desktop downloads use a system Save dialog and the Files transfer list |
+| Core | Git actions and a Linux x64 musl artifact in CI joined the existing SSH, Docker, SFTP and PTY support. [PR #88](https://github.com/ZeroDDP/Synex/pull/88) |
+| Frontend | Local uploads and remote moves by drag and drop, breadcrumb and parent navigation, move status |
+| Design | Files highlights drop targets and displays move states |
+| Release | 0.8.2 shipped for Windows x64, Linux x64 and both macOS architectures, with a separate WebView memory report on Windows and Linux |
+
+Core and Backend already provide the PTY contract. The Terminal screen currently uses command mode.
 
 ## Team status for 0.4.0
 
