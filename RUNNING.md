@@ -214,9 +214,17 @@ Enter the absolute key path in **SSH Key** and fill in **Passphrase** if require
 
 To start on another loopback port, pass `--port 8123`. An explicit argument overrides `PORT` from both the environment and `synex.env`.
 
+### Git on a remote server
+
+Enable the Git plugin, open an SSH session, and use the routes under `/api/git/sessions/{id}`. The worker runs Git on the remote server, so that server needs Git and access to its repository remote. The Synex login key is never forwarded to the remote Git process. With `DEBUG=true`, the status, log, fetch, pull and deploy routes are available in Swagger at `/api/docs`.
+
+For example, query `/api/git/sessions/{id}/status?path=%7E%2Fapp` for `~/app`. Fetch refreshes the remote-tracking refs. Pull and deploy use `git pull --ff-only`. Deploy can also run a trusted command in the repository after pull. Check `ok`, `command.exit_code` and `command.timed_out` even when the response is HTTP 200.
+
+`GIT_TIMEOUT` sets the limit for each Git command in status, log, fetch and pull. The worker accepts whole seconds from 1 to 3600. The Git steps inside deploy use the worker's 120-second default. The deploy request's `timeout` applies to the optional command only.
+
 ### Interactive SSH terminal API
 
-The Terminal screen in this build still uses command mode. To try the interactive shell from a WebSocket client, build the worker from `core/`, open an SSH session, and connect to `/api/ssh/sessions/{id}/pty?cols=80&rows=24`. With a worker that predates PTY, the endpoint responds with `ssh_pty_unsupported`. Windows Credential Manager, macOS Keychain and Linux Secret Service supply the default SSH vault master key.
+The Terminal screen in this build still uses command mode. To try the interactive shell from a WebSocket client, start Synex with the bundled or a current Core worker, open an SSH session, and connect to `/api/ssh/sessions/{id}/pty?cols=80&rows=24`. With a worker that predates PTY, the endpoint responds with `ssh_pty_unsupported`. Windows Credential Manager, macOS Keychain and Linux Secret Service supply the default SSH vault master key.
 
 After the `started` event, send `{"type":"input","data":{"data":"ls\r"}}` or `{"type":"resize","data":{"cols":100,"rows":30}}`. Write `output.data.data` directly to the terminal. Send Ctrl+C as `"\u0003"` in an input message. `{"type":"close"}` closes the terminal, and the final `closed` event contains the reason. Closing the WebSocket releases the terminal and leaves the original SSH session open. There is one interactive terminal attachment per SSH session. The existing command WebSocket at `/api/ssh/sessions/{id}/ws` still supports history and replay.
 
@@ -311,7 +319,8 @@ the backend checks on every PR by itself.
 | A module answers 404 `plugin_disabled` | It was disabled at runtime, and the backend remembers that after a restart: `POST /api/plugins/<name>/enable`. To return to exactly `PLUGINS_ENABLED`: delete `%LOCALAPPDATA%\Synex\plugins.json` (Linux: `~/.local/share/synex/plugins.json`, macOS: `~/Library/Application Support/Synex/plugins.json`) and restart the backend |
 | Files: 502 `sftp_unavailable` with `synex_worker build has no SFTP` in the text | An old worker build without SFTP. Update the repository (`git pull`) or build the worker (`cargo build --release` in `core/`, see [Worker on macOS, ARM and older Linux](#worker-on-macos-arm-and-older-linux)), then restart the backend |
 | Files: 502 `sftp_unavailable` with `Subsystem sftp` in the text | SFTP is off on the server: add `Subsystem sftp internal-sftp` to `/etc/ssh/sshd_config` and restart sshd |
-| Linux: `GLIBC_2.38 not found` | The prebuilt worker does not fit: build it (`cargo build --release` in `core/`, see [Worker on macOS, ARM and older Linux](#worker-on-macos-arm-and-older-linux)) |
+| Git: 503 `git_worker_unsupported` | Check the worker path in the startup log. Update the worker from this repository or point `RUST_EXECUTABLE_PATH_WIN32` or `RUST_EXECUTABLE_PATH_UNIX` to an updated build, then restart Synex. |
+| Linux: `GLIBC_… not found` | The prebuilt worker does not fit: build it (`cargo build --release` in `core/`, see [Worker on macOS, ARM and older Linux](#worker-on-macos-arm-and-older-linux)) |
 | macOS: the worker exits right away with code -9 | macOS quarantine: `xattr -d com.apple.quarantine <path to synex_worker>`, or build the worker yourself |
 | `keystore_unavailable` | No system password store: set `KEYSTORE_MASTER_KEY` (how to generate it is written in `backend/.env.example`) |
 | Windows: the backend does not connect to the worker when started with `uvicorn --reload` | Start it only with `uv run python -m app.main`: with `--reload` and `--workers` the Named Pipe to the worker does not work |

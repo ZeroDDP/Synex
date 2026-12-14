@@ -14,9 +14,9 @@ runs the shared steps in [`build.py`](build.py).
 
 The version comes from [`VERSION`](../VERSION). Next to the archives: `SHA256SUMS.txt`.
 
-The release workflow builds every worker from the tagged `core/` source. Linux uses
-Ubuntu 22.04 for its glibc baseline. The older Linux worker in the repository needs glibc
-2.38 or newer. Use the source build flag on every OS for a local PTY-enabled build.
+The release workflow builds every worker from the tagged `core/` source. Linux uses Ubuntu 22.04 for its glibc baseline. The bundled Linux x64 worker uses the same CI runner baseline and requires glibc 2.34 or later. Bundled workers for all four targets support Git IPC and SSH PTY. The Terminal screen is still in command mode.
+
+When checking an archive produced after a Core update, use a test SSH server to verify Git status, fetch and a fast-forward pull. Run the PTY WebSocket check against the worker shipped in that archive. The current smoke checks verify that the worker starts and the UI loads.
 
 ## What you need
 
