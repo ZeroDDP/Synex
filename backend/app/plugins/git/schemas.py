@@ -5,8 +5,6 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, Field
 
-from app.plugins.git.commands import Commit, FileChange, RepoStatus
-
 
 def _check_path(value: str) -> str:
     if any(ord(ch) < 32 for ch in value):
@@ -26,10 +24,6 @@ class CommitInfo(BaseModel):
     date: datetime | None
     subject: str = Field(..., description="Первая строка сообщения коммита")
 
-    @classmethod
-    def from_commit(cls, commit: Commit) -> CommitInfo:
-        return cls(**commit.__dict__)
-
 
 class FileChangeInfo(BaseModel):
     path: str
@@ -37,10 +31,6 @@ class FileChangeInfo(BaseModel):
     index: str = Field(..., description='В индексе: M, A, D, R, C, T, U или "." (нет)')
     worktree: str = Field(..., description="В рабочей папке: те же буквы")
     orig_path: str | None = Field(default=None, description="Откуда переименован")
-
-    @classmethod
-    def from_change(cls, change: FileChange) -> FileChangeInfo:
-        return cls(**change.__dict__)
 
 
 class RepoStatusInfo(BaseModel):
@@ -56,21 +46,6 @@ class RepoStatusInfo(BaseModel):
     clean: bool = Field(..., description="Нет изменённых и новых файлов")
     changes: list[FileChangeInfo]
     last_commit: CommitInfo | None
-
-    @classmethod
-    def build(cls, path: str, status: RepoStatus, last: Commit | None) -> RepoStatusInfo:
-        return cls(
-            path=path,
-            head=status.head,
-            branch=status.branch,
-            detached=status.head is not None and status.branch is None,
-            upstream=status.upstream,
-            ahead=status.ahead,
-            behind=status.behind,
-            clean=not status.changes,
-            changes=[FileChangeInfo.from_change(c) for c in status.changes],
-            last_commit=CommitInfo.from_commit(last) if last else None,
-        )
 
 
 class RepoRequest(BaseModel):

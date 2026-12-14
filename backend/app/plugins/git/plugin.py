@@ -5,8 +5,7 @@ from app.plugins.git.routes import router
 
 
 class GitPlugin(BasePlugin):
-    """Git-репозитории на серверах: /api/git/sessions/{session_id}/... Команды git
-    выполняются в SSH-сессии служебными командами и в терминал не попадают."""
+    """Git operations on remote repositories through the Rust worker."""
 
     name = "git"
     version = "0.1.0"

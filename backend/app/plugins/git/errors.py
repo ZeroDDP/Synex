@@ -1,49 +1,42 @@
 from __future__ import annotations
 
-from app.core.errors import AppError
+from app.core.errors import AppError, WorkerCommandError
+
+GIT_ERROR_STATUSES = {
+    "git_not_installed": 404,
+    "git_path_not_found": 404,
+    "git_not_a_repository": 404,
+    "git_local_changes": 409,
+    "git_not_fast_forward": 409,
+    "git_no_upstream": 409,
+    "git_detached_head": 409,
+    "git_conflict": 409,
+    "git_invalid_argument": 422,
+    "git_timeout": 504,
+    "git_worker_unsupported": 503,
+    "git_remote_unavailable": 502,
+    "git_command_failed": 502,
+    "git_invalid_response": 502,
+    "git_no_commits": 502,
+}
 
 
-class GitNotInstalledError(AppError):
-    code = "git_not_installed"
-    status_code = 404
-
-
-class GitPathNotFoundError(AppError):
-    code = "git_path_not_found"
-    status_code = 404
-
-
-class GitNotARepositoryError(AppError):
-    code = "git_not_a_repository"
-    status_code = 404
-
-
-class GitConflictError(AppError):
-    """pull невозможен без ручного вмешательства: локальные изменения, расхождение с
-    remote, нет upstream или detached HEAD. Код ошибки уточняет причину."""
-
-    code = "git_conflict"
-    status_code = 409
-
-    def __init__(self, detail: str, code: str) -> None:
+class GitError(AppError):
+    def __init__(self, code: str, detail: str) -> None:
         super().__init__(detail)
         self.code = code
+        self.status_code = GIT_ERROR_STATUSES[code]
 
+    @classmethod
+    def from_worker(cls, exc: WorkerCommandError) -> GitError:
+        if exc.stderr == f"Unknown action: {exc.action}":
+            return cls(
+                "git_worker_unsupported",
+                "This synex_worker does not support Git. Update the worker and restart Synex.",
+            )
 
-class GitRemoteError(AppError):
-    """remote недоступен: сеть, адрес или нет доступа (ключ, логин)."""
+        code, _, detail = exc.stderr.partition(": ")
+        if code in GIT_ERROR_STATUSES and detail:
+            return cls(code, detail)
 
-    code = "git_remote_unavailable"
-    status_code = 502
-
-
-class GitTimeoutError(AppError):
-    code = "git_timeout"
-    status_code = 504
-
-
-class GitCommandError(AppError):
-    """git завершился с ошибкой; текст git в detail."""
-
-    code = "git_command_failed"
-    status_code = 502
+        return cls("git_command_failed", exc.detail)

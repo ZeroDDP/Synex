@@ -172,6 +172,7 @@ class FakeWorkerState:
         # Содержимое файла ключа на момент ssh_connect (None, если файла нет)
         self.connect_key_files: list[bytes | None] = []
         self.requests: list[dict[str, Any]] = []
+        self.git_reply: Callable[[str, str, dict[str, Any]], dict[str, Any]] | None = None
         self.protocols: list[FakeWorkerProtocol] = []
         self.port: int | None = None
         self.server: asyncio.Server | None = None
@@ -342,6 +343,12 @@ class FakeWorkerProtocol(asyncio.Protocol):
                 self.send(reply(msg_id, "ok", stdout=json.dumps(value, default=str)))
             except ValueError as exc:
                 self.send(reply(msg_id, "error", stderr=str(exc), exit_code=1))
+
+        elif isinstance(action, str) and action.startswith("git_") and self.state.git_reply:
+            if msg_id not in self.sessions:
+                self.send(reply(msg_id, "error", stderr=NO_SESSION, exit_code=1))
+            else:
+                self.send(self.state.git_reply(msg_id, action, payload))
 
         elif action == "monitor_get_values":
             session = self.sessions.get(msg_id)
