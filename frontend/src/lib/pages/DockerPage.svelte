@@ -6,6 +6,7 @@
   import { uniqueSshServers } from '../sshIdentity.js';
   import { onEvent } from '../ws.js';
   import { motionDuration } from '../motion.js';
+  import DockerDeployWizard from './DockerDeployWizard.svelte';
 
   let sessions = [];
   let sessionsError = '';
@@ -25,6 +26,12 @@
   let sessionsRequestVersion = 0;
   let logsVersion = 0;
   let requestedSessionId = '';
+  let deployOpen = false;
+  let deployImages = [];
+  let deployImagesLoading = false;
+  let deployImagesError = '';
+  let deployImagesVersion = 0;
+  let deploySessionId = '';
 
   $: visibleSessions = uniqueSshServers(sessions);
   $: currentServerId = $selectedServerId || $servers[0]?.id || '';
@@ -42,6 +49,7 @@
     requestedSessionId = currentSessionId;
     void loadDocker(currentSessionId);
   }
+  $: if (deployOpen && deploySessionId !== currentSessionId) closeDeployWizard();
   $: statsByContainer = new Map(
     stats.flatMap((sample) => [
       [sample.id, sample],
@@ -186,6 +194,43 @@
     else void loadSessions();
   }
 
+  async function openDeployWizard() {
+    if (!currentSessionId) return;
+    deployOpen = true;
+    deploySessionId = currentSessionId;
+    deployImages = [];
+    deployImagesError = '';
+    const version = ++deployImagesVersion;
+    deployImagesLoading = true;
+    try {
+      const data = await request(
+        `/api/docker/sessions/${encodeURIComponent(currentSessionId)}/images`
+      );
+      if (
+        !Array.isArray(data) ||
+        data.some(
+          (image) =>
+            !isRecord(image) ||
+            (image.repository !== null && typeof image.repository !== 'string') ||
+            (image.tag !== null && typeof image.tag !== 'string')
+        )
+      ) {
+        throw new Error('Backend returned invalid Docker image data.');
+      }
+      if (version === deployImagesVersion) deployImages = data;
+    } catch (requestError) {
+      if (version === deployImagesVersion) deployImagesError = errorMessage(requestError);
+    } finally {
+      if (version === deployImagesVersion) deployImagesLoading = false;
+    }
+  }
+
+  function closeDeployWizard() {
+    deployImagesVersion += 1;
+    deployOpen = false;
+    deployImagesLoading = false;
+  }
+
   function sampleFor(container) {
     return statsByContainer.get(container.id) || statsByContainer.get(container.name) || null;
   }
@@ -300,8 +345,9 @@
         <button
           type="button"
           class="deploy-button"
-          disabled
-          title="Container deployment is not available in the Docker API yet."
+          disabled={!currentSessionId || loading || dockerInfo?.status !== 'ok'}
+          title={!currentSessionId ? 'Connect to a server first.' : ''}
+          on:click={() => void openDeployWizard()}
         >+ Deploy</button>
       </div>
     </header>
@@ -440,6 +486,20 @@
     {/if}
   </div>
 </section>
+
+{#if deployOpen}
+  <DockerDeployWizard
+    serverLabel={serverLabel}
+    images={deployImages}
+    imagesLoading={deployImagesLoading}
+    imagesError={deployImagesError}
+    on:close={closeDeployWizard}
+    on:complete={() => {
+      closeDeployWizard();
+      refresh();
+    }}
+  />
+{/if}
 
 <style>
   .docker-page {
