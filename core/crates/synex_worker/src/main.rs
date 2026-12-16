@@ -5,7 +5,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use synex_core::docker;
+use synex_core::docker::{
+    self, DockerBuildRequest, DockerCli, DockerComposeBuildRequest, DockerComposeDownRequest,
+    DockerComposePullRequest, DockerComposeUpRequest, DockerDeployRequest,
+};
 use synex_core::errors::{Result as SynexResult, SynexError};
 use synex_core::git::Git;
 use synex_core::pty_ssh::{PtyCloseReason, PtyEvent, PtyOptions, PtySession};
@@ -97,6 +100,22 @@ struct RequestPayload {
     follow: Option<bool>,
     force: Option<bool>,
     volumes: Option<bool>,
+
+    // Docker CLI: pull, build, compose, deploy
+    image: Option<String>,
+    dockerfile: Option<String>,
+    build_args: Option<HashMap<String, String>>,
+    target: Option<String>,
+    no_cache: Option<bool>,
+    pull: Option<bool>,
+    build: Option<bool>,
+    no_build: Option<bool>,
+    detach: Option<bool>,
+    remove_orphans: Option<bool>,
+    force_recreate: Option<bool>,
+    files: Option<Vec<String>>,
+    project_name: Option<String>,
+    services: Option<Vec<String>>,
 
     // Git. Как и sftp_*, действия адресуют SSH-сессию через id запроса.
     url: Option<String>,
@@ -2189,6 +2208,271 @@ where
                     send_docker_result(&writer, req_id, result).await;
                 });
             }
+            "docker_pull" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(image) = req.payload.image.clone().filter(|value| !value.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing 'image' in payload").await;
+                    continue;
+                };
+                let timeout = docker_cli_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut cli = DockerCli::new(sess);
+                            let result = cli.pull(&image, cancel, timeout).await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "docker_build" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|value| !value.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing build context path in payload").await;
+                    continue;
+                };
+                let mut build_args: Vec<(String, String)> = req
+                    .payload
+                    .build_args
+                    .clone()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+                build_args.sort_by(|left, right| left.0.cmp(&right.0));
+                let request = DockerBuildRequest {
+                    path,
+                    tag: req.payload.tag.clone(),
+                    dockerfile: req.payload.dockerfile.clone(),
+                    build_args,
+                    no_cache: req.payload.no_cache.unwrap_or(false),
+                    pull: req.payload.pull.unwrap_or(false),
+                    target: req.payload.target.clone(),
+                };
+                let timeout = docker_cli_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut cli = DockerCli::new(sess);
+                            let result = cli.build(&request, cancel, timeout).await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "docker_compose_build" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|value| !value.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing compose project path in payload").await;
+                    continue;
+                };
+                let request = DockerComposeBuildRequest {
+                    path,
+                    files: req.payload.files.clone().unwrap_or_default(),
+                    project_name: req.payload.project_name.clone(),
+                    services: req.payload.services.clone().unwrap_or_default(),
+                    no_cache: req.payload.no_cache.unwrap_or(false),
+                    pull: req.payload.pull.unwrap_or(false),
+                };
+                let timeout = docker_cli_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut cli = DockerCli::new(sess);
+                            let result = cli.compose_build(&request, cancel, timeout).await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "docker_compose_up" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|value| !value.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing compose project path in payload").await;
+                    continue;
+                };
+                let request = DockerComposeUpRequest {
+                    path,
+                    files: req.payload.files.clone().unwrap_or_default(),
+                    project_name: req.payload.project_name.clone(),
+                    services: req.payload.services.clone().unwrap_or_default(),
+                    build: req.payload.build.unwrap_or(false),
+                    no_build: req.payload.no_build.unwrap_or(false),
+                    detach: req.payload.detach.unwrap_or(true),
+                    remove_orphans: req.payload.remove_orphans.unwrap_or(false),
+                    force_recreate: req.payload.force_recreate.unwrap_or(false),
+                };
+                let timeout = docker_cli_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut cli = DockerCli::new(sess);
+                            let result = cli.compose_up(&request, cancel, timeout).await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "docker_compose_down" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|value| !value.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing compose project path in payload").await;
+                    continue;
+                };
+                let request = DockerComposeDownRequest {
+                    path,
+                    files: req.payload.files.clone().unwrap_or_default(),
+                    project_name: req.payload.project_name.clone(),
+                    remove_orphans: req.payload.remove_orphans.unwrap_or(false),
+                    volumes: req.payload.volumes.unwrap_or(false),
+                };
+                let timeout = docker_cli_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut cli = DockerCli::new(sess);
+                            let result = cli.compose_down(&request, cancel, timeout).await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "docker_compose_pull" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|value| !value.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing compose project path in payload").await;
+                    continue;
+                };
+                let request = DockerComposePullRequest {
+                    path,
+                    files: req.payload.files.clone().unwrap_or_default(),
+                    project_name: req.payload.project_name.clone(),
+                    services: req.payload.services.clone().unwrap_or_default(),
+                };
+                let timeout = docker_cli_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut cli = DockerCli::new(sess);
+                            let result = cli.compose_pull(&request, cancel, timeout).await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
+            "docker_deploy" => {
+                let Some(session_arc) = get_session(&sessions, &req.id).await else {
+                    send_error(&writer, &req.id, SESSION_NOT_FOUND).await;
+                    continue;
+                };
+                let Some(path) = req
+                    .payload
+                    .remote_path
+                    .clone()
+                    .filter(|value| !value.is_empty())
+                else {
+                    send_error(&writer, &req.id, "Missing compose project path in payload").await;
+                    continue;
+                };
+                let request = DockerDeployRequest {
+                    path,
+                    files: req.payload.files.clone().unwrap_or_default(),
+                    project_name: req.payload.project_name.clone(),
+                    services: req.payload.services.clone().unwrap_or_default(),
+                    build: req.payload.build.unwrap_or(true),
+                    detach: req.payload.detach.unwrap_or(true),
+                    remove_orphans: req.payload.remove_orphans.unwrap_or(false),
+                    pull: req.payload.pull.unwrap_or(false),
+                };
+                let timeout = docker_cli_timeout(req.payload.timeout);
+                spawn_cancellable_session_action(
+                    writer.clone(),
+                    session_arc,
+                    cancel_tokens.clone(),
+                    req.id.clone(),
+                    move |sess, cancel| {
+                        Box::pin(async move {
+                            let mut cli = DockerCli::new(sess);
+                            let result = cli.deploy(&request, cancel, timeout).await?;
+                            json_payload(&result)
+                        })
+                    },
+                )
+                .await;
+            }
             "docker_stats" => {
                 let session_arc = match get_session(&sessions, &req.id).await {
                     Some(session) => session,
@@ -2615,9 +2899,15 @@ fn git_timeout(seconds: Option<i32>) -> Option<Duration> {
     ))
 }
 
+// Таймаут CLI-действий Docker в секундах: по умолчанию 600 с, явный из payload
+// ограничивается 1…3600 с.
+fn docker_cli_timeout(seconds: Option<i32>) -> Duration {
+    Duration::from_secs(seconds.map(|value| value.clamp(1, 3600)).unwrap_or(600) as u64)
+}
+
 fn json_payload<T: Serialize>(value: &T) -> SynexResult<ResponsePayload> {
     let stdout = serde_json::to_string(value)
-        .map_err(|err| SynexError::Internal(format!("Failed to serialize git response: {err}")))?;
+        .map_err(|err| SynexError::Internal(format!("Failed to serialize response: {err}")))?;
     Ok(ok_payload(stdout))
 }
 

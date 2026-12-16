@@ -939,19 +939,28 @@ How it works:
 
 ### 10.1. Actions
 
-| Action                    | Payload                                | Successful `stdout`                                                                               |
-| ------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `docker_info`             | —                                      | `DockerInfo`: `status`, `detail`, `client_version`, `server_version`, `api_version`, `os`, `arch` |
-| `docker_containers`       | `all` (bool)                           | array of `ContainerInfo`                                                                          |
-| `docker_container_action` | `container`, `action`, `timeout`       | `{container, action, output}` where `container` is the state after the action                     |
-| `docker_container_remove` | `container`, `force`, `volumes`        | empty                                                                                             |
-| `docker_logs`             | `container`, `tail`, `since`, `follow` | `{lines, next_since}`                                                                             |
-| `docker_stats`            | `container` (optional)                 | array of `ContainerStatsInfo`                                                                     |
-| `docker_images`           | —                                      | array of `ImageInfo`                                                                              |
+| Action                    | Payload                                                                                                                          | Successful `stdout`                                                                               |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `docker_info`             | —                                                                                                                                | `DockerInfo`: `status`, `detail`, `client_version`, `server_version`, `api_version`, `os`, `arch` |
+| `docker_containers`       | `all` (bool)                                                                                                                     | array of `ContainerInfo`                                                                          |
+| `docker_container_action` | `container`, `action`, `timeout`                                                                                                 | `{container, action, output}` where `container` is the state after the action                     |
+| `docker_container_remove` | `container`, `force`, `volumes`                                                                                                  | empty                                                                                             |
+| `docker_logs`             | `container`, `tail`, `since`, `follow`                                                                                           | `{lines, next_since}`                                                                             |
+| `docker_stats`            | `container` (optional)                                                                                                           | array of `ContainerStatsInfo`                                                                     |
+| `docker_images`           | —                                                                                                                                | array of `ImageInfo`                                                                              |
+| `docker_pull`             | `image`, `timeout`                                                                                                               | `{image, command, ok, exit_code, stdout, stderr, timed_out, duration_ms}`                         |
+| `docker_build`            | `remote_path`, `tag`, `dockerfile`, `build_args`, `no_cache`, `pull`, `target`, `timeout`                                        | `{path, tag, command, ok, exit_code, stdout, stderr, timed_out, duration_ms}`                     |
+| `docker_compose_pull`     | `remote_path`, `files`, `project_name`, `services`, `timeout`                                                                    | `{path, action, services, command, ok, exit_code, stdout, stderr, timed_out, duration_ms}`        |
+| `docker_compose_build`    | `remote_path`, `files`, `project_name`, `services`, `no_cache`, `pull`, `timeout`                                                | the same, `action: "build"`                                                                       |
+| `docker_compose_up`       | `remote_path`, `files`, `project_name`, `services`, `build`, `no_build`, `detach`, `remove_orphans`, `force_recreate`, `timeout` | the same, `action: "up"`                                                                          |
+| `docker_compose_down`     | `remote_path`, `files`, `project_name`, `remove_orphans`, `volumes`, `timeout`                                                   | the same, `action: "down"`                                                                        |
+| `docker_deploy`           | `remote_path`, `files`, `project_name`, `services`, `build`, `detach`, `remove_orphans`, `pull`, `timeout`                       | `{path, services, ok, steps}`                                                                     |
 
 `action` for `docker_container_action`: `start`, `stop`, `restart`, `pause`, `unpause`, `kill`. `timeout` is Docker's grace period for `stop`/`restart` (seconds), not a request timeout: the request itself is bounded separately (60 s, exceeding it gives `docker_timeout`).
 
 `docker_stats` without `container` covers all running containers.
+
+CLI actions (`docker_pull`, `docker_build`, `docker_compose_pull/build/up/down`, `docker_deploy`) run `docker`/`docker compose` through SSH exec rather than bollard. They occupy the SSH session for the whole command (like `git_deploy`; the UI should open a separate session for long builds) and support cancellation via `cancel` with `target_id` = SSH session id and `timeout` in seconds (`1`…`3600`, default `600`). A non-zero exit code is not an envelope error, but a result with `ok: false` (except for known infrastructure failures with `docker_*` codes). A timeout returns `exit_code: 124`, `timed_out: true`. With `pull: true`, `docker_deploy` runs `docker compose pull` first and then `docker compose up -d --build` (unless `build` is disabled); every step goes into `steps`, and if pull fails the up step is not run.
 
 ### 10.2. Response fields
 
@@ -1009,15 +1018,18 @@ Docker can timestamp stdout and stderr records identically. `next_since` is a ti
 
 ### 10.5. Error codes
 
-| Code                         | When                                                                        |
-| ---------------------------- | --------------------------------------------------------------------------- |
-| `docker_not_installed`       | Docker is not installed                                                     |
-| `docker_permission_denied`   | No access to the socket/daemon                                              |
-| `docker_daemon_unavailable`  | The daemon is unavailable                                                   |
-| `docker_container_not_found` | No such container                                                           |
-| `docker_container_conflict`  | The action does not fit the state (`is not running`, `already paused`, ...) |
-| `docker_timeout`             | The action exceeded its limit                                               |
-| `docker_command_failed`      | Other daemon errors                                                         |
+| Code                           | When                                                                        |
+| ------------------------------ | --------------------------------------------------------------------------- |
+| `docker_not_installed`         | Docker is not installed                                                     |
+| `docker_permission_denied`     | No access to the socket/daemon                                              |
+| `docker_daemon_unavailable`    | The daemon is unavailable                                                   |
+| `docker_container_not_found`   | No such container                                                           |
+| `docker_container_conflict`    | The action does not fit the state (`is not running`, `already paused`, ...) |
+| `docker_timeout`               | The action exceeded its limit                                               |
+| `docker_command_failed`        | Other daemon errors                                                         |
+| `docker_invalid_argument`      | Payload argument is empty, contains control characters or starts with `-`   |
+| `docker_path_not_found`        | Working directory for build/compose does not exist                          |
+| `docker_compose_not_installed` | `docker compose` is not available on the server                             |
 
 Example: `stderr: "docker_container_not_found: No such container: web"`.
 

@@ -5,6 +5,7 @@ pub mod git;
 pub mod mon;
 pub mod pty_ssh;
 pub mod sftp;
+mod shell;
 pub mod ssh;
 // Реэкспорт типов, чтобы из воркера было удобнее импортировать.
 // Вместо `use synex_core::ssh::SshOutput` можно будет писать `use synex_core::SshOutput`.

@@ -14,13 +14,12 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use bollard::Docker;
 use bollard::container::LogOutput;
-use bollard::models::{
-    ContainerStatsResponse, ContainerSummary, ImageSummary, SystemVersion,
-};
+use bollard::models::{ContainerStatsResponse, ContainerSummary, ImageSummary, SystemVersion};
 use bollard::query_parameters::{
     ListContainersOptions, LogsOptions, RemoveContainerOptions, RestartContainerOptions,
     StopContainerOptions,
@@ -32,7 +31,8 @@ use tokio::sync::{Mutex, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::errors::{Result, SynexError};
-use crate::ssh::SshSession;
+use crate::shell::{quote_path, shell_quote};
+use crate::ssh::{SshOutput, SshSession};
 
 // Путь сокета Docker по умолчанию на сервере.
 pub const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
@@ -45,6 +45,12 @@ pub const ERR_NOT_FOUND: &str = "docker_container_not_found";
 pub const ERR_CONFLICT: &str = "docker_container_conflict";
 pub const ERR_TIMEOUT: &str = "docker_timeout";
 pub const ERR_FAILED: &str = "docker_command_failed";
+pub const ERR_INVALID: &str = "docker_invalid_argument";
+pub const ERR_PATH_NOT_FOUND: &str = "docker_path_not_found";
+pub const ERR_COMPOSE_NOT_INSTALLED: &str = "docker_compose_not_installed";
+
+// Лимит по умолчанию на CLI-действие (pull, build, compose, deploy), секунды.
+pub const DEFAULT_CLI_TIMEOUT: Duration = Duration::from_secs(600);
 
 // Общий лимит на обычный запрос и на отдельные случаи.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -167,6 +173,115 @@ pub struct LogsRequest {
     pub follow: bool,
 }
 
+// ===== CLI-действия (pull, build, compose, deploy) =====
+
+// Результат одной CLI-команды docker/docker compose.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct DockerCommandResult {
+    pub command: String,
+    pub ok: bool,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub timed_out: bool,
+    pub duration_ms: u64,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct DockerPullResult {
+    pub image: String,
+    #[serde(flatten)]
+    pub result: DockerCommandResult,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct DockerBuildResult {
+    pub path: String,
+    pub tag: Option<String>,
+    #[serde(flatten)]
+    pub result: DockerCommandResult,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct DockerComposeResult {
+    pub path: String,
+    pub action: String,
+    pub services: Vec<String>,
+    #[serde(flatten)]
+    pub result: DockerCommandResult,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct DockerDeployResult {
+    pub path: String,
+    pub services: Vec<String>,
+    pub ok: bool,
+    pub steps: Vec<DockerCommandResult>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DockerBuildRequest {
+    pub path: String,
+    pub tag: Option<String>,
+    pub dockerfile: Option<String>,
+    pub build_args: Vec<(String, String)>,
+    pub no_cache: bool,
+    pub pull: bool,
+    pub target: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DockerComposeBuildRequest {
+    pub path: String,
+    pub files: Vec<String>,
+    pub project_name: Option<String>,
+    pub services: Vec<String>,
+    pub no_cache: bool,
+    pub pull: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DockerComposeUpRequest {
+    pub path: String,
+    pub files: Vec<String>,
+    pub project_name: Option<String>,
+    pub services: Vec<String>,
+    pub build: bool,
+    pub no_build: bool,
+    pub detach: bool,
+    pub remove_orphans: bool,
+    pub force_recreate: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DockerComposeDownRequest {
+    pub path: String,
+    pub files: Vec<String>,
+    pub project_name: Option<String>,
+    pub remove_orphans: bool,
+    pub volumes: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DockerComposePullRequest {
+    pub path: String,
+    pub files: Vec<String>,
+    pub project_name: Option<String>,
+    pub services: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DockerDeployRequest {
+    pub path: String,
+    pub files: Vec<String>,
+    pub project_name: Option<String>,
+    pub services: Vec<String>,
+    pub build: bool,
+    pub detach: bool,
+    pub remove_orphans: bool,
+    pub pull: bool,
+}
+
 // ===== Клиент =====
 
 // Тип future, который ждёт от транспорта bollard: ответ hyper на BolalrdRequest.
@@ -227,9 +342,10 @@ fn make_client(session: SessionHandle, socket: &str) -> Result<Docker> {
             // Docker отвергает запрос без Host (400 missing required Host header):
             // bollard ставит его только для своего HTTP-транспорта.
             let (mut parts, body) = req.into_parts();
-            parts
-                .headers
-                .insert(hyper::header::HOST, hyper::header::HeaderValue::from_static("localhost"));
+            parts.headers.insert(
+                hyper::header::HOST,
+                hyper::header::HeaderValue::from_static("localhost"),
+            );
             let req = hyper::Request::from_parts(parts, body);
 
             sender
@@ -281,8 +397,7 @@ fn timed_out(what: &str, limit: Duration) -> SynexError {
 // ===== Разбор полей docker =====
 
 fn rfc3339_secs(secs: i64) -> Option<String> {
-    DateTime::<Utc>::from_timestamp(secs, 0)
-        .map(|dt| dt.to_rfc3339_opts(SecondsFormat::Secs, true))
+    DateTime::<Utc>::from_timestamp(secs, 0).map(|dt| dt.to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
 // "(healthy)" / "(unhealthy)" / "(health: starting)" внутри поля Status.
@@ -354,7 +469,10 @@ fn container_info(summary: ContainerSummary) -> ContainerInfo {
         image: summary.image.unwrap_or_default(),
         command: summary.command.unwrap_or_default(),
         created_at: summary.created.and_then(rfc3339_secs),
-        state: summary.state.map(|state| state.to_string()).unwrap_or_default(),
+        state: summary
+            .state
+            .map(|state| state.to_string())
+            .unwrap_or_default(),
         status,
         health,
         exit_code,
@@ -538,15 +656,12 @@ fn cpu_percent(previous: &ContainerStatsResponse, current: &ContainerStatsRespon
     Some((cpu_delta / system_delta) * cpus * 100.0)
 }
 
-fn stats_info(sample: &ContainerStatsResponse, previous: Option<&ContainerStatsResponse>) -> ContainerStatsInfo {
-    let memory_used = sample
-        .memory_stats
-        .as_ref()
-        .and_then(|memory| memory.usage);
-    let memory_limit = sample
-        .memory_stats
-        .as_ref()
-        .and_then(|memory| memory.limit);
+fn stats_info(
+    sample: &ContainerStatsResponse,
+    previous: Option<&ContainerStatsResponse>,
+) -> ContainerStatsInfo {
+    let memory_used = sample.memory_stats.as_ref().and_then(|memory| memory.usage);
+    let memory_limit = sample.memory_stats.as_ref().and_then(|memory| memory.limit);
     let memory_percent = match (memory_used, memory_limit) {
         (Some(used), Some(limit)) if limit > 0 => Some(used as f64 / limit as f64 * 100.0),
         _ => None,
@@ -765,10 +880,7 @@ pub async fn container_action(
                 || item.names.iter().any(|name| name == container)
         })
         .ok_or_else(|| {
-            SynexError::Docker(
-                ERR_NOT_FOUND,
-                format!("no such container: {}", container),
-            )
+            SynexError::Docker(ERR_NOT_FOUND, format!("no such container: {}", container))
         })?;
 
     Ok(ContainerActionOutcome {
@@ -804,7 +916,11 @@ pub async fn container_remove(
 }
 
 // Логи без follow: одна порция строк.
-pub async fn logs(session: &SessionHandle, socket: &str, request: &LogsRequest) -> Result<LogsBatch> {
+pub async fn logs(
+    session: &SessionHandle,
+    socket: &str,
+    request: &LogsRequest,
+) -> Result<LogsBatch> {
     let client = make_client(session.clone(), socket)?;
     let options = logs_options(request);
 
@@ -960,7 +1076,9 @@ fn parse_duration(value: &str) -> std::result::Result<i64, ()> {
 
     for ch in value.chars() {
         if ch.is_ascii_digit() {
-            number = number.saturating_mul(10).saturating_add((ch as u8 - b'0') as i64);
+            number = number
+                .saturating_mul(10)
+                .saturating_add((ch as u8 - b'0') as i64);
             has_digit = true;
             continue;
         }
@@ -1052,6 +1170,525 @@ async fn stats_one(
     }
 }
 
+// ===== CLI-действия: pull, build, compose, deploy =====
+
+// Маркер в stderr, если не удалось перейти в рабочую папку перед docker.
+const PATH_MARKER: &str = "synex:docker_path_not_found";
+
+struct CliPlan {
+    display: String,
+    script: String,
+    needs_compose: bool,
+}
+
+pub struct DockerCli<'a> {
+    session: &'a mut SshSession,
+}
+
+impl<'a> DockerCli<'a> {
+    pub fn new(session: &'a mut SshSession) -> Self {
+        Self { session }
+    }
+
+    pub async fn pull(
+        &mut self,
+        image: &str,
+        cancel: &CancellationToken,
+        timeout: Duration,
+    ) -> Result<DockerPullResult> {
+        let plan = plan_pull(image)?;
+        let result = self.run_plan(plan, cancel, timeout).await?;
+        Ok(DockerPullResult {
+            image: image.to_string(),
+            result,
+        })
+    }
+
+    pub async fn build(
+        &mut self,
+        request: &DockerBuildRequest,
+        cancel: &CancellationToken,
+        timeout: Duration,
+    ) -> Result<DockerBuildResult> {
+        let plan = plan_build(request)?;
+        let result = self.run_plan(plan, cancel, timeout).await?;
+        Ok(DockerBuildResult {
+            path: request.path.clone(),
+            tag: request.tag.clone(),
+            result,
+        })
+    }
+
+    pub async fn compose_build(
+        &mut self,
+        request: &DockerComposeBuildRequest,
+        cancel: &CancellationToken,
+        timeout: Duration,
+    ) -> Result<DockerComposeResult> {
+        let plan = plan_compose_build(request)?;
+        let result = self.run_plan(plan, cancel, timeout).await?;
+        Ok(DockerComposeResult {
+            path: request.path.clone(),
+            action: "build".to_string(),
+            services: request.services.clone(),
+            result,
+        })
+    }
+
+    pub async fn compose_up(
+        &mut self,
+        request: &DockerComposeUpRequest,
+        cancel: &CancellationToken,
+        timeout: Duration,
+    ) -> Result<DockerComposeResult> {
+        let plan = plan_compose_up(request)?;
+        let result = self.run_plan(plan, cancel, timeout).await?;
+        Ok(DockerComposeResult {
+            path: request.path.clone(),
+            action: "up".to_string(),
+            services: request.services.clone(),
+            result,
+        })
+    }
+
+    pub async fn compose_down(
+        &mut self,
+        request: &DockerComposeDownRequest,
+        cancel: &CancellationToken,
+        timeout: Duration,
+    ) -> Result<DockerComposeResult> {
+        let plan = plan_compose_down(request)?;
+        let result = self.run_plan(plan, cancel, timeout).await?;
+        Ok(DockerComposeResult {
+            path: request.path.clone(),
+            action: "down".to_string(),
+            services: Vec::new(),
+            result,
+        })
+    }
+
+    pub async fn compose_pull(
+        &mut self,
+        request: &DockerComposePullRequest,
+        cancel: &CancellationToken,
+        timeout: Duration,
+    ) -> Result<DockerComposeResult> {
+        let plan = plan_compose_pull(request)?;
+        let result = self.run_plan(plan, cancel, timeout).await?;
+        Ok(DockerComposeResult {
+            path: request.path.clone(),
+            action: "pull".to_string(),
+            services: request.services.clone(),
+            result,
+        })
+    }
+
+    // Деплой compose-проекта: необязательный pull, затем up с build.
+    pub async fn deploy(
+        &mut self,
+        request: &DockerDeployRequest,
+        cancel: &CancellationToken,
+        timeout: Duration,
+    ) -> Result<DockerDeployResult> {
+        validate_cli_arg("path", &request.path)?;
+        let mut steps = Vec::new();
+
+        if request.pull {
+            let pull_request = DockerComposePullRequest {
+                path: request.path.clone(),
+                files: request.files.clone(),
+                project_name: request.project_name.clone(),
+                services: request.services.clone(),
+            };
+            let plan = plan_compose_pull(&pull_request)?;
+            let step = self.run_plan(plan, cancel, timeout).await?;
+            let ok = step.ok;
+            steps.push(step);
+            if !ok {
+                return Ok(DockerDeployResult {
+                    path: request.path.clone(),
+                    services: request.services.clone(),
+                    ok: false,
+                    steps,
+                });
+            }
+        }
+
+        let plan = plan_compose_up_command(
+            &request.path,
+            &request.files,
+            request.project_name.as_deref(),
+            &request.services,
+            request.build,
+            false,
+            request.detach,
+            request.remove_orphans,
+            false,
+        )?;
+        let step = self.run_plan(plan, cancel, timeout).await?;
+        let ok = step.ok;
+        steps.push(step);
+
+        Ok(DockerDeployResult {
+            path: request.path.clone(),
+            services: request.services.clone(),
+            ok,
+            steps,
+        })
+    }
+
+    async fn run_plan(
+        &mut self,
+        plan: CliPlan,
+        cancel: &CancellationToken,
+        timeout: Duration,
+    ) -> Result<DockerCommandResult> {
+        if cancel.is_cancelled() {
+            return Err(SynexError::Cancelled);
+        }
+
+        let started = Instant::now();
+        let inner = cancel.child_token();
+        let timed_out = Arc::new(AtomicBool::new(false));
+        let timer = {
+            let inner = inner.clone();
+            let timed_out = Arc::clone(&timed_out);
+            tokio::spawn(async move {
+                tokio::time::sleep(timeout).await;
+                timed_out.store(true, Ordering::SeqCst);
+                inner.cancel();
+            })
+        };
+
+        let result = self
+            .session
+            .execute_command_cancellable(&plan.script, &inner)
+            .await;
+        timer.abort();
+        let duration_ms = started.elapsed().as_millis() as u64;
+
+        match result {
+            Ok(output) => {
+                classify_cli_failure(&output, plan.needs_compose)?;
+                Ok(DockerCommandResult {
+                    command: plan.display,
+                    ok: output.exit_code == 0,
+                    exit_code: output.exit_code,
+                    stdout: output.stdout,
+                    stderr: output.stderr,
+                    timed_out: false,
+                    duration_ms,
+                })
+            }
+            Err(SynexError::Cancelled) if timed_out.load(Ordering::SeqCst) => {
+                Ok(DockerCommandResult {
+                    command: plan.display,
+                    ok: false,
+                    exit_code: 124,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    timed_out: true,
+                    duration_ms,
+                })
+            }
+            Err(err) => Err(err),
+        }
+    }
+}
+
+fn validate_cli_arg(name: &str, value: &str) -> Result<()> {
+    if value.trim().is_empty() {
+        return Err(SynexError::Docker(ERR_INVALID, format!("{name} is empty")));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(SynexError::Docker(
+            ERR_INVALID,
+            format!("{name} contains control characters"),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_cli_name(name: &str, value: &str) -> Result<()> {
+    validate_cli_arg(name, value)?;
+    if value.starts_with('-') {
+        return Err(SynexError::Docker(
+            ERR_INVALID,
+            format!("{name} must not start with '-'"),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_services(services: &[String]) -> Result<()> {
+    for service in services {
+        validate_cli_name("service", service)?;
+    }
+    Ok(())
+}
+
+fn validate_build_arg(key: &str, value: &str) -> Result<()> {
+    validate_cli_name("build arg name", key)?;
+    if key.contains('=') {
+        return Err(SynexError::Docker(
+            ERR_INVALID,
+            "build arg name must not contain '='".to_string(),
+        ));
+    }
+    let valid = key
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+        && key
+            .chars()
+            .skip(1)
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'));
+    if !valid {
+        return Err(SynexError::Docker(
+            ERR_INVALID,
+            format!("invalid build arg name: {key}"),
+        ));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(SynexError::Docker(
+            ERR_INVALID,
+            "build arg value contains control characters".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn with_directory(path: &str, inner: String, needs_compose: bool) -> Result<CliPlan> {
+    validate_cli_arg("path", path)?;
+    let quoted = quote_path(path);
+    Ok(CliPlan {
+        display: format!("cd -- {} && {}", quoted, inner),
+        script: format!(
+            "cd -- {} || {{ echo {} >&2; exit 1; }}; {}",
+            quoted, PATH_MARKER, inner
+        ),
+        needs_compose,
+    })
+}
+
+fn compose_base(files: &[String], project_name: Option<&str>) -> Result<Vec<String>> {
+    let mut parts = vec![
+        "LC_ALL=C".to_string(),
+        "docker".to_string(),
+        "compose".to_string(),
+    ];
+    for file in files {
+        validate_cli_arg("compose file", file)?;
+        parts.push("-f".to_string());
+        parts.push(quote_path(file));
+    }
+    if let Some(project) = project_name.filter(|value| !value.is_empty()) {
+        validate_cli_name("project name", project)?;
+        parts.push("-p".to_string());
+        parts.push(shell_quote(project));
+    }
+    Ok(parts)
+}
+
+fn plan_pull(image: &str) -> Result<CliPlan> {
+    validate_cli_name("image", image)?;
+    let inner = format!("LC_ALL=C docker pull {}", shell_quote(image));
+    Ok(CliPlan {
+        display: inner.clone(),
+        script: inner,
+        needs_compose: false,
+    })
+}
+
+fn plan_build(request: &DockerBuildRequest) -> Result<CliPlan> {
+    validate_cli_arg("build context path", &request.path)?;
+    let mut parts = vec![
+        "LC_ALL=C".to_string(),
+        "docker".to_string(),
+        "build".to_string(),
+    ];
+    if let Some(tag) = request.tag.as_deref().filter(|value| !value.is_empty()) {
+        validate_cli_name("tag", tag)?;
+        parts.push("--tag".to_string());
+        parts.push(shell_quote(tag));
+    }
+    if let Some(dockerfile) = request
+        .dockerfile
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        validate_cli_arg("dockerfile", dockerfile)?;
+        parts.push("--file".to_string());
+        parts.push(quote_path(dockerfile));
+    }
+    for (key, value) in &request.build_args {
+        validate_build_arg(key, value)?;
+        parts.push("--build-arg".to_string());
+        parts.push(shell_quote(&format!("{key}={value}")));
+    }
+    if request.no_cache {
+        parts.push("--no-cache".to_string());
+    }
+    if request.pull {
+        parts.push("--pull".to_string());
+    }
+    if let Some(target) = request.target.as_deref().filter(|value| !value.is_empty()) {
+        validate_cli_name("target", target)?;
+        parts.push("--target".to_string());
+        parts.push(shell_quote(target));
+    }
+    parts.push(".".to_string());
+    with_directory(&request.path, parts.join(" "), false)
+}
+
+fn plan_compose_build(request: &DockerComposeBuildRequest) -> Result<CliPlan> {
+    validate_cli_arg("path", &request.path)?;
+    validate_services(&request.services)?;
+    let mut parts = compose_base(&request.files, request.project_name.as_deref())?;
+    parts.push("build".to_string());
+    if request.no_cache {
+        parts.push("--no-cache".to_string());
+    }
+    if request.pull {
+        parts.push("--pull".to_string());
+    }
+    for service in &request.services {
+        parts.push(shell_quote(service));
+    }
+    with_directory(&request.path, parts.join(" "), true)
+}
+
+fn plan_compose_up(request: &DockerComposeUpRequest) -> Result<CliPlan> {
+    plan_compose_up_command(
+        &request.path,
+        &request.files,
+        request.project_name.as_deref(),
+        &request.services,
+        request.build,
+        request.no_build,
+        request.detach,
+        request.remove_orphans,
+        request.force_recreate,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_compose_up_command(
+    path: &str,
+    files: &[String],
+    project_name: Option<&str>,
+    services: &[String],
+    build: bool,
+    no_build: bool,
+    detach: bool,
+    remove_orphans: bool,
+    force_recreate: bool,
+) -> Result<CliPlan> {
+    validate_cli_arg("path", path)?;
+    validate_services(services)?;
+    let mut parts = compose_base(files, project_name)?;
+    parts.push("up".to_string());
+    if detach {
+        parts.push("-d".to_string());
+    }
+    if build {
+        parts.push("--build".to_string());
+    }
+    if no_build {
+        parts.push("--no-build".to_string());
+    }
+    if remove_orphans {
+        parts.push("--remove-orphans".to_string());
+    }
+    if force_recreate {
+        parts.push("--force-recreate".to_string());
+    }
+    for service in services {
+        parts.push(shell_quote(service));
+    }
+    with_directory(path, parts.join(" "), true)
+}
+
+fn plan_compose_down(request: &DockerComposeDownRequest) -> Result<CliPlan> {
+    validate_cli_arg("path", &request.path)?;
+    let mut parts = compose_base(&request.files, request.project_name.as_deref())?;
+    parts.push("down".to_string());
+    if request.remove_orphans {
+        parts.push("--remove-orphans".to_string());
+    }
+    if request.volumes {
+        parts.push("-v".to_string());
+    }
+    with_directory(&request.path, parts.join(" "), true)
+}
+
+fn plan_compose_pull(request: &DockerComposePullRequest) -> Result<CliPlan> {
+    validate_cli_arg("path", &request.path)?;
+    validate_services(&request.services)?;
+    let mut parts = compose_base(&request.files, request.project_name.as_deref())?;
+    parts.push("pull".to_string());
+    for service in &request.services {
+        parts.push(shell_quote(service));
+    }
+    with_directory(&request.path, parts.join(" "), true)
+}
+
+// Ненулевой выход классифицируем в docker_* только для известных причин сбоя
+// инфраструктуры; ошибки сборки и compose возвращаем как результат с ok: false.
+fn classify_cli_failure(output: &SshOutput, needs_compose: bool) -> Result<()> {
+    if output.exit_code == 0 {
+        return Ok(());
+    }
+
+    let message = if !output.stderr.trim().is_empty() {
+        output.stderr.trim()
+    } else if !output.stdout.trim().is_empty() {
+        output.stdout.trim()
+    } else {
+        "docker exited with an error"
+    };
+    let lower = format!("{}\n{}", output.stderr, output.stdout).to_lowercase();
+
+    if output.stderr.contains(PATH_MARKER) {
+        let clean = message.replace(PATH_MARKER, "");
+        let clean = clean.trim();
+        let detail = if clean.is_empty() {
+            "directory not found on the server".to_string()
+        } else {
+            format!("directory not found on the server: {clean}")
+        };
+        return Err(SynexError::Docker(ERR_PATH_NOT_FOUND, detail));
+    }
+    if needs_compose
+        && (lower.contains("'compose' is not a docker command")
+            || lower.contains("unknown command \"compose\""))
+    {
+        return Err(SynexError::Docker(
+            ERR_COMPOSE_NOT_INSTALLED,
+            format!("docker compose is not installed on the server: {message}"),
+        ));
+    }
+    if lower.contains("permission denied") {
+        return Err(SynexError::Docker(ERR_PERMISSION, message.to_string()));
+    }
+    if lower.contains("cannot connect to the docker daemon")
+        || lower.contains("is the docker daemon running")
+    {
+        return Err(SynexError::Docker(ERR_DAEMON, message.to_string()));
+    }
+    if output.exit_code == 127
+        || lower.contains("docker: not found")
+        || lower.contains("docker: command not found")
+    {
+        return Err(SynexError::Docker(
+            ERR_NOT_INSTALLED,
+            format!("docker is not installed on the server: {message}"),
+        ));
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1065,7 +1702,10 @@ mod tests {
 
     #[test]
     fn health_is_parsed_from_status() {
-        assert_eq!(health_of("Up 5 minutes (healthy)").as_deref(), Some("healthy"));
+        assert_eq!(
+            health_of("Up 5 minutes (healthy)").as_deref(),
+            Some("healthy")
+        );
         assert_eq!(
             health_of("Up 5 seconds (health: starting)").as_deref(),
             Some("starting")
@@ -1160,5 +1800,201 @@ mod tests {
         assert!((now - 600 - ten_minutes_ago).abs() <= 2);
         let hour_and_half = parse_since("1h30m").unwrap();
         assert!((now - 5400 - hour_and_half).abs() <= 2);
+    }
+
+    #[test]
+    fn cli_pull_command_is_quoted() {
+        let plan = plan_pull("registry.example.com/team/app:1.2").unwrap();
+        assert_eq!(
+            plan.display,
+            "LC_ALL=C docker pull 'registry.example.com/team/app:1.2'"
+        );
+        assert_eq!(plan.script, plan.display);
+        assert!(!plan.needs_compose);
+
+        assert!(matches!(
+            plan_pull("-bad"),
+            Err(SynexError::Docker(ERR_INVALID, _))
+        ));
+        assert!(matches!(
+            plan_pull("bad\ncommand"),
+            Err(SynexError::Docker(ERR_INVALID, _))
+        ));
+    }
+
+    #[test]
+    fn cli_build_command_contains_options() {
+        let request = DockerBuildRequest {
+            path: "~/apps/api".to_string(),
+            tag: Some("shop/api:dev".to_string()),
+            dockerfile: Some("Dockerfile.prod".to_string()),
+            build_args: vec![
+                ("NODE_ENV".to_string(), "production".to_string()),
+                ("GREETING".to_string(), "it's ok".to_string()),
+            ],
+            no_cache: true,
+            pull: true,
+            target: Some("runtime".to_string()),
+        };
+        let plan = plan_build(&request).unwrap();
+        assert!(
+            plan.display.starts_with("cd -- \"$HOME\"/'apps/api' && "),
+            "{}",
+            plan.display
+        );
+        assert!(plan.display.contains("LC_ALL=C docker build"));
+        assert!(plan.display.contains("--tag 'shop/api:dev'"));
+        assert!(plan.display.contains("--file 'Dockerfile.prod'"));
+        assert!(plan.display.contains("--build-arg 'NODE_ENV=production'"));
+        assert!(
+            plan.display
+                .contains("--build-arg 'GREETING=it'\"'\"'s ok'")
+        );
+        assert!(
+            plan.display
+                .contains("--no-cache --pull --target 'runtime' .")
+        );
+        assert!(plan.script.contains(PATH_MARKER));
+        assert!(!plan.needs_compose);
+    }
+
+    #[test]
+    fn cli_compose_up_builds_flags_and_services() {
+        let request = DockerComposeUpRequest {
+            path: "/srv/shop".to_string(),
+            files: vec!["docker-compose.prod.yml".to_string()],
+            project_name: Some("shop".to_string()),
+            services: vec!["web".to_string(), "db".to_string()],
+            build: true,
+            no_build: false,
+            detach: true,
+            remove_orphans: true,
+            force_recreate: false,
+        };
+        let plan = plan_compose_up(&request).unwrap();
+        assert_eq!(
+            plan.display,
+            "cd -- '/srv/shop' && LC_ALL=C docker compose -f 'docker-compose.prod.yml' -p 'shop' up -d --build --remove-orphans 'web' 'db'"
+        );
+        assert!(plan.needs_compose);
+    }
+
+    #[test]
+    fn cli_compose_build_down_and_pull() {
+        let build = plan_compose_build(&DockerComposeBuildRequest {
+            path: "~/shop".to_string(),
+            services: vec!["web".to_string()],
+            no_cache: true,
+            pull: true,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(
+            build
+                .display
+                .contains("compose build --no-cache --pull 'web'")
+        );
+
+        let down = plan_compose_down(&DockerComposeDownRequest {
+            path: "~/shop".to_string(),
+            remove_orphans: true,
+            volumes: true,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(down.display.contains("compose down --remove-orphans -v"));
+
+        let pull = plan_compose_pull(&DockerComposePullRequest {
+            path: "~/shop".to_string(),
+            services: vec!["web".to_string()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(pull.display.contains("compose pull 'web'"));
+    }
+
+    #[test]
+    fn cli_rejects_invalid_arguments() {
+        assert!(matches!(
+            plan_pull(""),
+            Err(SynexError::Docker(ERR_INVALID, _))
+        ));
+        assert!(matches!(
+            plan_build(&DockerBuildRequest {
+                path: "~/app".to_string(),
+                build_args: vec![("BAD NAME".to_string(), "x".to_string())],
+                ..Default::default()
+            }),
+            Err(SynexError::Docker(ERR_INVALID, _))
+        ));
+        assert!(matches!(
+            plan_compose_up(&DockerComposeUpRequest {
+                path: "~/app".to_string(),
+                services: vec!["--privileged".to_string()],
+                detach: true,
+                ..Default::default()
+            }),
+            Err(SynexError::Docker(ERR_INVALID, _))
+        ));
+    }
+
+    #[test]
+    fn cli_classifies_infrastructure_errors() {
+        let output = |exit_code: i32, stderr: &str| SshOutput {
+            stdout: String::new(),
+            stderr: stderr.to_string(),
+            exit_code,
+        };
+
+        assert!(matches!(
+            classify_cli_failure(
+                &output(
+                    1,
+                    "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"
+                ),
+                false
+            ),
+            Err(SynexError::Docker(ERR_DAEMON, _))
+        ));
+        assert!(matches!(
+            classify_cli_failure(
+                &output(1, "docker: 'compose' is not a docker command."),
+                true
+            ),
+            Err(SynexError::Docker(ERR_COMPOSE_NOT_INSTALLED, _))
+        ));
+        assert!(matches!(
+            classify_cli_failure(&output(127, "sh: docker: not found"), false),
+            Err(SynexError::Docker(ERR_NOT_INSTALLED, _))
+        ));
+        assert!(matches!(
+            classify_cli_failure(&output(1, PATH_MARKER), false),
+            Err(SynexError::Docker(ERR_PATH_NOT_FOUND, _))
+        ));
+        // Обычная ошибка сборки — не сбой инфраструктуры.
+        assert!(classify_cli_failure(&output(1, "ERROR: failed to solve"), true).is_ok());
+        assert!(classify_cli_failure(&output(0, ""), false).is_ok());
+    }
+
+    #[test]
+    fn cli_result_serializes_flat() {
+        let result = DockerPullResult {
+            image: "nginx:1.27".to_string(),
+            result: DockerCommandResult {
+                command: "LC_ALL=C docker pull 'nginx:1.27'".to_string(),
+                ok: true,
+                exit_code: 0,
+                stdout: "ok".to_string(),
+                stderr: String::new(),
+                timed_out: false,
+                duration_ms: 10,
+            },
+        };
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(json["image"], "nginx:1.27");
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["exit_code"], 0);
+        assert_eq!(json["timed_out"], false);
+        assert_eq!(json["duration_ms"], 10);
     }
 }
