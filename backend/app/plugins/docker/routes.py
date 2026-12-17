@@ -6,6 +6,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, WebSocket
 
 from app.core.config import settings
+from app.plugins.docker.deploy import deploy_compose, deploy_container
+from app.plugins.docker.deploy_schemas import (
+    ComposeDeployRequest,
+    ContainerDeployRequest,
+    DockerDeployResult,
+)
 from app.plugins.docker.logs import fetch_logs, serve_log_socket
 from app.plugins.docker.schemas import (
     CONTAINER_PATTERN,
@@ -193,6 +199,36 @@ async def stats(session_id: SessionId, manager: Manager) -> list[ContainerStatsI
 )
 async def images(session_id: SessionId, manager: Manager) -> list[ImageInfo]:
     return await docker_request(manager, session_id, "docker_images")
+
+
+DEPLOY_ERRORS = {
+    **ERRORS,
+    404: {"description": "Нет SSH-сессии, каталога проекта, Docker или Compose"},
+    503: {"description": "Демон Docker или воркер недоступен либо воркер не поддерживает Deploy"},
+    504: {"description": "Воркер не вернул результат Docker Deploy вовремя"},
+}
+
+
+@router.post(
+    "/sessions/{session_id}/deploy",
+    summary="Развернуть Compose-проект из каталога на SSH-сервере",
+    responses=DEPLOY_ERRORS,
+)
+async def compose_deploy(
+    session_id: SessionId, request: ComposeDeployRequest, manager: Manager
+) -> DockerDeployResult:
+    return await deploy_compose(manager, session_id, request)
+
+
+@router.post(
+    "/sessions/{session_id}/deploy/container",
+    summary="Развернуть контейнер из Docker-образа или Git-репозитория",
+    responses=DEPLOY_ERRORS,
+)
+async def container_deploy(
+    session_id: SessionId, request: ContainerDeployRequest, manager: Manager
+) -> DockerDeployResult:
+    return await deploy_container(manager, session_id, request)
 
 
 def _limit(stop_timeout: int | None) -> float | None:

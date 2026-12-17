@@ -43,3 +43,23 @@ class DockerCommandError(AppError):
 
     code = "docker_command_failed"
     status_code = 502
+
+
+class DockerInvalidArgumentError(AppError):
+    code = "docker_invalid_argument"
+    status_code = 422
+
+
+class DockerPathNotFoundError(AppError):
+    code = "docker_path_not_found"
+    status_code = 404
+
+
+class DockerComposeNotInstalledError(AppError):
+    code = "docker_compose_not_installed"
+    status_code = 404
+
+
+class DockerDeployUnsupportedError(AppError):
+    code = "docker_deploy_unsupported"
+    status_code = 503
