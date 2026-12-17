@@ -593,6 +593,50 @@ session and do not show up in its terminal.
   `logs_command_failed`. A session busy with a user command longer than `SSH_SERVICE_WAIT`
   gives 409 `ssh_session_busy`.
 
+#### Docker Deploy
+
+Send `POST /api/docker/sessions/{id}/deploy` to deploy a Compose project already present
+on the SSH server. `path` is the project directory. `files`, `project_name` and `services`
+select the configuration and services. With `pull: true`, the worker pulls images first
+and starts the project only if that succeeds. By default it runs `compose up` in the
+background with Dockerfile builds enabled.
+
+```json
+{
+  "path": "~/app",
+  "files": ["compose.yml"],
+  "services": ["web"],
+  "pull": true,
+  "timeout": 600
+}
+```
+
+The deploy wizard can send `POST /api/docker/sessions/{id}/deploy/container` with a
+structured request:
+
+```json
+{
+  "source": {"type": "registry", "image": "nginx:1.28", "pull": false},
+  "name": "my-web",
+  "ports": [{"host": 8080, "container": 80}],
+  "environment": {"MODE": "production"},
+  "restart_policy": "unless-stopped"
+}
+```
+
+For a Git build, set `source` to
+`{"type":"git","repository":"https://example.com/team/app.git","branch":"main","dockerfile":"Dockerfile"}`.
+Docker BuildKit on the server needs access to the repository. Optional `volumes` entries
+use absolute `host` and `container` paths. The wizard endpoint uploads a generated
+Compose configuration to a private temporary directory over SFTP and removes the
+configuration after the request. Repeating a deployment with the same container name
+uses the same Compose project.
+
+Both endpoints return `ok` and `steps` with the command output, exit code and timeout
+flag. Read `ok` even on HTTP 200. `timeout` applies to each Docker command. The API
+returns `docker_compose_not_installed` if Compose is unavailable and
+`docker_deploy_unsupported` if the worker requires an update.
+
 ### Git on servers (plugin `git`)
 
 A repository on the server (for example, the folder of a project that gets deployed): the

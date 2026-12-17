@@ -234,6 +234,8 @@ def test_rules_validation_and_store(tmp_path: Path):
 @pytest.fixture
 async def alerts_api(monkeypatch):
     monkeypatch.setattr(settings, "ALERTS_KEEP_POLLING", False)
+    # The test publishes its own snapshots. Disable the monitor's periodic publisher.
+    monkeypatch.setattr(settings, "WS_FAKE_METRICS", True)
     app = FastAPI()
     register_error_handlers(app)
     router = build_api_router()

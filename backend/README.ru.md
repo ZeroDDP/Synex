@@ -589,6 +589,49 @@ POST /api/connections
   (`LOGS_TIMEOUT`, 20 с), 502 `logs_command_failed`. Сессия занята командой пользователя
   дольше `SSH_SERVICE_WAIT`: 409 `ssh_session_busy`.
 
+#### Docker Deploy
+
+Для развёртывания готового Compose-проекта вызовите
+`POST /api/docker/sessions/{id}/deploy`. `path` указывает на каталог на SSH-сервере.
+Поля `files`, `project_name` и `services` задают конфигурацию и сервисы. При
+`pull: true` воркер сначала скачивает образы и запускает проект после успешного pull.
+По умолчанию `compose up` запускает сервисы в фоне и включает сборку Dockerfile.
+
+```json
+{
+  "path": "~/app",
+  "files": ["compose.yml"],
+  "services": ["web"],
+  "pull": true,
+  "timeout": 600
+}
+```
+
+Мастер может вызвать `POST /api/docker/sessions/{id}/deploy/container` и передать
+параметры контейнера:
+
+```json
+{
+  "source": {"type": "registry", "image": "nginx:1.28", "pull": false},
+  "name": "my-web",
+  "ports": [{"host": 8080, "container": 80}],
+  "environment": {"MODE": "production"},
+  "restart_policy": "unless-stopped"
+}
+```
+
+Для сборки из Git передайте в `source`
+`{"type":"git","repository":"https://example.com/team/app.git","branch":"main","dockerfile":"Dockerfile"}`.
+Docker BuildKit на сервере должен иметь доступ к репозиторию. В необязательном
+поле `volumes` указываются абсолютные пути `host` и `container`. Backend загружает
+сгенерированный Compose-файл по SFTP в закрытый временный каталог и удаляет конфигурацию
+по завершении запроса. При повторном деплое с тем же именем используется прежний Compose-проект.
+
+Оба маршрута возвращают `ok` и `steps` с выводом, кодом завершения и признаком таймаута.
+Проверяйте `ok` и при HTTP 200. Лимит `timeout` действует на каждую команду Docker.
+Если Compose недоступен, API возвращает `docker_compose_not_installed`. Для старого
+воркера возвращается `docker_deploy_unsupported`.
+
 ### Git на серверах (плагин `git`)
 
 Репозиторий на сервере (например, папка проекта, который потом деплоится): плагин

@@ -7,10 +7,14 @@ from app.core.config import settings
 from app.core.errors import WorkerCommandError
 from app.plugins.docker.errors import (
     DockerCommandError,
+    DockerComposeNotInstalledError,
     DockerContainerConflictError,
     DockerContainerNotFoundError,
     DockerDaemonUnavailableError,
+    DockerDeployUnsupportedError,
+    DockerInvalidArgumentError,
     DockerNotInstalledError,
+    DockerPathNotFoundError,
     DockerPermissionError,
     DockerTimeoutError,
 )
@@ -23,6 +27,9 @@ _ERRORS = {
         DockerContainerConflictError,
         DockerContainerNotFoundError,
         DockerDaemonUnavailableError,
+        DockerComposeNotInstalledError,
+        DockerInvalidArgumentError,
+        DockerPathNotFoundError,
         DockerNotInstalledError,
         DockerPermissionError,
         DockerTimeoutError,
@@ -31,6 +38,8 @@ _ERRORS = {
 
 
 def docker_error(exc: WorkerCommandError):
+    if exc.action == "docker_deploy" and exc.stderr == "Unknown action: docker_deploy":
+        return DockerDeployUnsupportedError("Update synex_worker to use Docker Deploy")
     code, _, detail = exc.stderr.partition(":")
     return _ERRORS.get(code, DockerCommandError)(detail.strip() or exc.stderr)
 
