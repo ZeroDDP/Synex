@@ -939,19 +939,28 @@ Docker работает на удалённом сервере. Воркер н�
 
 ### 10.1. Действия
 
-| Действие                  | Payload                                | Успешный `stdout`                                                                                        |
-| ------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `docker_info`             | —                                      | объект `DockerInfo`: `status`, `detail`, `client_version`, `server_version`, `api_version`, `os`, `arch` |
-| `docker_containers`       | `all` (bool)                           | массив `ContainerInfo`                                                                                   |
-| `docker_container_action` | `container`, `action`, `timeout`       | объект `{container, action, output}` — `container` это состояние после действия                          |
-| `docker_container_remove` | `container`, `force`, `volumes`        | пусто                                                                                                    |
-| `docker_logs`             | `container`, `tail`, `since`, `follow` | объект `{lines, next_since}`                                                                             |
-| `docker_stats`            | `container` (опционально)              | массив `ContainerStatsInfo`                                                                              |
-| `docker_images`           | —                                      | массив `ImageInfo`                                                                                       |
+| Действие                  | Payload                                                                                                                          | Успешный `stdout`                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `docker_info`             | —                                                                                                                                | объект `DockerInfo`: `status`, `detail`, `client_version`, `server_version`, `api_version`, `os`, `arch` |
+| `docker_containers`       | `all` (bool)                                                                                                                     | массив `ContainerInfo`                                                                                   |
+| `docker_container_action` | `container`, `action`, `timeout`                                                                                                 | объект `{container, action, output}` — `container` это состояние после действия                          |
+| `docker_container_remove` | `container`, `force`, `volumes`                                                                                                  | пусто                                                                                                    |
+| `docker_logs`             | `container`, `tail`, `since`, `follow`                                                                                           | объект `{lines, next_since}`                                                                             |
+| `docker_stats`            | `container` (опционально)                                                                                                        | массив `ContainerStatsInfo`                                                                              |
+| `docker_images`           | —                                                                                                                                | массив `ImageInfo`                                                                                       |
+| `docker_pull`             | `image`, `timeout`                                                                                                               | `{image, command, ok, exit_code, stdout, stderr, timed_out, duration_ms}`                                |
+| `docker_build`            | `remote_path`, `tag`, `dockerfile`, `build_args`, `no_cache`, `pull`, `target`, `timeout`                                        | `{path, tag, command, ok, exit_code, stdout, stderr, timed_out, duration_ms}`                            |
+| `docker_compose_pull`     | `remote_path`, `files`, `project_name`, `services`, `timeout`                                                                    | `{path, action, services, command, ok, exit_code, stdout, stderr, timed_out, duration_ms}`               |
+| `docker_compose_build`    | `remote_path`, `files`, `project_name`, `services`, `no_cache`, `pull`, `timeout`                                                | то же, `action: "build"`                                                                                 |
+| `docker_compose_up`       | `remote_path`, `files`, `project_name`, `services`, `build`, `no_build`, `detach`, `remove_orphans`, `force_recreate`, `timeout` | то же, `action: "up"`                                                                                    |
+| `docker_compose_down`     | `remote_path`, `files`, `project_name`, `remove_orphans`, `volumes`, `timeout`                                                   | то же, `action: "down"`                                                                                  |
+| `docker_deploy`           | `remote_path`, `files`, `project_name`, `services`, `build`, `detach`, `remove_orphans`, `pull`, `timeout`                       | `{path, services, ok, steps}`                                                                            |
 
 `action` у `docker_container_action`: `start`, `stop`, `restart`, `pause`, `unpause`, `kill`. `timeout` — это grace-период Docker для `stop`/`restart` (секунды), а не таймаут запроса: сам запрос ограничен сверху (60 с, а `docker_timeout` — когда превышен).
 
 `docker_stats` без `container` берёт все запущенные контейнеры.
+
+CLI-действия (`docker_pull`, `docker_build`, `docker_compose_pull/build/up/down`, `docker_deploy`) выполняют `docker`/`docker compose` через SSH exec, а не bollard. Они занимают SSH-сессию на всё время команды (как `git_deploy`, для длинных сборок UI лучше открывать отдельную сессию) и поддерживают отмену через `cancel` с `target_id` = id SSH-сессии и `timeout` в секундах (`1`…`3600`, по умолчанию `600`). Ненулевой код выхода — не ошибка конверта, а результат с `ok: false` (исключение — известные сбои инфраструктуры с кодами `docker_*`). По таймауту возвращается `exit_code: 124`, `timed_out: true`. `docker_deploy` при `pull: true` сначала выполняет `docker compose pull`, затем `docker compose up -d --build` (если `build` не выключен); каждый шаг попадает в `steps`, при провале pull шаг up не запускается.
 
 ### 10.2. Поля ответов
 
@@ -1009,15 +1018,18 @@ Docker может присвоить строкам stdout и stderr одина�
 
 ### 10.5. Коды ошибок
 
-| Код                          | Когда                                                                    |
-| ---------------------------- | ------------------------------------------------------------------------ |
-| `docker_not_installed`       | Docker не установлен                                                     |
-| `docker_permission_denied`   | Нет доступа к сокету/демону                                              |
-| `docker_daemon_unavailable`  | Демон недоступен                                                         |
-| `docker_container_not_found` | Нет такого контейнера                                                    |
-| `docker_container_conflict`  | Действие не подходит к состоянию (`is not running`, `already paused`...) |
-| `docker_timeout`             | Действие не уложилось в лимит                                            |
-| `docker_command_failed`      | Прочие ошибки демона                                                     |
+| Код                            | Когда                                                                      |
+| ------------------------------ | -------------------------------------------------------------------------- |
+| `docker_not_installed`         | Docker не установлен                                                       |
+| `docker_permission_denied`     | Нет доступа к сокету/демону                                                |
+| `docker_daemon_unavailable`    | Демон недоступен                                                           |
+| `docker_container_not_found`   | Нет такого контейнера                                                      |
+| `docker_container_conflict`    | Действие не подходит к состоянию (`is not running`, `already paused`...)   |
+| `docker_timeout`               | Действие не уложилось в лимит                                              |
+| `docker_command_failed`        | Прочие ошибки демона                                                       |
+| `docker_invalid_argument`      | Аргумент payload пустой, содержит управляющие символы или начинается с `-` |
+| `docker_path_not_found`        | Рабочей папки для build/compose нет на сервере                             |
+| `docker_compose_not_installed` | На сервере недоступна команда `docker compose`                             |
 
 Пример: `stderr: "docker_container_not_found: No such container: web"`.
 
