@@ -19,7 +19,7 @@ jobs:
       - name: Push to GitLab
         env:
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
-          GITLAB_REPO: https://codelab.tpu.ru/zeroddp/synex#
+          GITLAB_REPO: codelab.tpu.ru/zeroddp/synex#
         run: |
           git remote add gitlab "https://oauth2:${GITLAB_TOKEN}@${GITLAB_REPO}"
           git push gitlab --all --force
