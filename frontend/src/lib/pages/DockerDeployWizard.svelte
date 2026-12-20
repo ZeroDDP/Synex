@@ -1,14 +1,14 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte';
+  import { BACKEND_URL } from '../api/config.js';
 
   export let serverLabel = '';
+  export let sessionId = '';
   export let images = [];
   export let imagesLoading = false;
   export let imagesError = '';
 
   const dispatch = createEventDispatcher();
-  const stages = ['Pulling image / building', 'Stopping old container', 'Starting new container', 'Healthcheck'];
-
   let step = 1;
   let sourceType = 'registry';
   let image = '';
@@ -26,11 +26,9 @@
   let showAdvanced = false;
   let previewType = 'run';
   let validationError = '';
-  let simulationState = 'idle';
-  let activeStage = -1;
-  let completedStages = 0;
-  let simulationLogs = [];
-  let simulationVersion = 0;
+  let deployState = 'idle';
+  let deployResult = null;
+  let deployError = '';
   let dialogElement;
   let previousFocus;
 
@@ -219,7 +217,7 @@
   }
 
   function previousStep() {
-    if (step > 1 && simulationState !== 'running') {
+    if (step > 1 && deployState !== 'running') {
       step -= 1;
       validationError = '';
     }
@@ -299,49 +297,79 @@
   }
 
   function closeWizard() {
-    simulationVersion += 1;
+    if (deployState === 'running') return;
     dispatch('close');
   }
 
   function handleDialogKeydown(event) {
-    if (event.key === 'Escape' && simulationState !== 'running') closeWizard();
+    if (event.key === 'Escape' && deployState !== 'running') closeWizard();
   }
 
-  function stageClass(index) {
-    if (index < completedStages || simulationState === 'complete') return 'done';
-    if (index === activeStage && simulationState === 'running') return 'active';
-    return '';
-  }
-
-  function wait(milliseconds) {
-    return new Promise((resolve) => setTimeout(resolve, milliseconds));
-  }
-
-  async function runDemo() {
-    if (!validateCurrentStep() || simulationState === 'running') return;
-    simulationState = 'running';
+  async function runDeploy() {
+    if (!validateCurrentStep() || deployState === 'running' || !sessionId) return;
+    deployState = 'running';
+    deployResult = null;
+    deployError = '';
     step = 4;
-    completedStages = 0;
-    activeStage = 0;
-    simulationLogs = [
-      '[DEMO] UI-only simulation started.',
-      '[DEMO] No request is sent to Docker; no container will be created.'
-    ];
-    const version = ++simulationVersion;
-    for (let index = 0; index < stages.length; index += 1) {
-      if (version !== simulationVersion) return;
-      activeStage = index;
-      simulationLogs = [...simulationLogs, `[DEMO] ${stages[index]}…`];
-      await wait(650);
-      if (version !== simulationVersion) return;
-      completedStages = index + 1;
+
+    const source = sourceType === 'registry'
+      ? { type: 'registry', image: image.trim(), pull: true }
+      : {
+          type: 'git',
+          repository: repository.trim(),
+          branch: branch.trim(),
+          dockerfile: dockerfile.trim()
+        };
+    const payload = {
+      source,
+      name: containerName,
+      ports: ports
+        .filter((port) => port.host !== '' && port.container !== '')
+        .map((port) => ({ host: Number(port.host), container: Number(port.container) })),
+      environment: Object.fromEntries(
+        environment
+          .filter((variable) => variable.key)
+          .map((variable) => [variable.key, variable.value])
+      ),
+      volumes: volumes
+        .filter((volume) => volume.host && volume.container)
+        .map((volume) => ({ host: volume.host.trim(), container: volume.container.trim() })),
+      restart_policy: restartPolicy,
+      timeout: 600
+    };
+
+    try {
+      const response = await fetch(
+        `${BACKEND_URL}/api/docker/sessions/${encodeURIComponent(sessionId)}/deploy/container`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }
+      );
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(
+          typeof data?.detail === 'string'
+            ? data.detail
+            : `Deploy failed with HTTP ${response.status}.`
+        );
+      }
+      if (
+        !data ||
+        typeof data !== 'object' ||
+        typeof data.ok !== 'boolean' ||
+        !Array.isArray(data.steps)
+      ) {
+        throw new Error('Backend returned an invalid Docker deploy result.');
+      }
+      deployResult = data;
+      deployState = data.ok ? 'complete' : 'failed';
+      if (!data.ok) deployError = 'Docker deploy finished with a failed step.';
+    } catch (error) {
+      deployState = 'failed';
+      deployError = error instanceof Error ? error.message : 'Docker deploy failed unexpectedly.';
     }
-    simulationState = 'complete';
-    activeStage = -1;
-    simulationLogs = [
-      ...simulationLogs,
-      '[DEMO] Simulation finished. No Docker command was run and no container was deployed.'
-    ];
   }
 </script>
 
@@ -395,7 +423,7 @@
 
         {#if sourceType === 'registry'}
           <label class="field">
-            <span>Image <small>e.g. nginx:alpine</small></span>
+            <span>Image</span>
             <input
               list="docker-image-options"
               value={image}
@@ -415,7 +443,7 @@
               </select>
               <button type="button" class="secondary-button" disabled title="Credential management is not available in the backend yet.">Add token</button>
             </div>
-            <small class="hint">Credential management is not available yet. Do not enter or store tokens in this demo.</small>
+            <small class="hint">Registry credentials are not configured.</small>
           </div>
           {#if imagesLoading}
             <p class="hint" role="status">Loading images from the selected server…</p>
@@ -439,7 +467,6 @@
               <input bind:value={dockerfile} placeholder="./Dockerfile" />
             </label>
           </div>
-          <p class="hint">Git clone and image build need a deploy API that is not available yet.</p>
         {/if}
       {:else if step === 2}
         <label class="field">
@@ -515,27 +542,37 @@
           <button type="button" class:active={previewType === 'compose'} role="tab" aria-selected={previewType === 'compose'} on:click={() => (previewType = 'compose')}>docker-compose.yml</button>
         </div>
         <pre class="preview-code"><code>{previewType === 'run' ? dockerRunPreview : composePreview}</code></pre>
-        <p class="demo-notice" role="note"><strong>Preview only.</strong> The backend has no image pull, build or container-create API. The next step is a UI-only demo and will not run these commands.</p>
       {:else}
-        <div class="simulation-banner">
-          <span class="demo-badge">DEMO SIMULATION</span>
-          <span>No Docker commands are being executed.</span>
-        </div>
-        <div class="stage-list">
-          {#each stages as stage, index}
-            <div class="stage-card" class:active={stageClass(index) === 'active'} class:done={stageClass(index) === 'done'}>
-              <span class="stage-indicator">{stageClass(index) === 'done' ? '✓' : stageClass(index) === 'active' ? '◌' : index + 1}</span>
-              <span>{stage}</span>
-            </div>
-          {/each}
-        </div>
-        <div class="terminal" aria-label="Demo simulation log" aria-live="polite">
-          {#each simulationLogs as line, index (index)}
-            <p class:success={line.startsWith('[DEMO] Simulation finished')}>{line}</p>
-          {/each}
-        </div>
-        {#if simulationState === 'complete'}
-          <p class="simulation-result" role="status">Simulation complete. No container was deployed. Your real container list is unchanged.</p>
+        {#if deployState === 'running'}
+          <div class="deploy-status running" role="status">
+            <span class="deploy-spinner" aria-hidden="true"></span>
+            Deploying container
+          </div>
+        {:else if deployState === 'complete'}
+          <div class="deploy-status success" role="status">Deployment completed successfully</div>
+        {:else if deployState === 'failed'}
+          <div class="deploy-status error" role="alert">{deployError}</div>
+        {/if}
+        {#if deployResult}
+          <div class="deploy-summary">
+            <span>{deployResult.services.join(', ')}</span>
+            <span>{deployResult.path}</span>
+          </div>
+          <div class="terminal" aria-label="Docker deploy output" aria-live="polite">
+            {#each deployResult.steps as stepResult, index (`${index}-${stepResult.command}`)}
+              <section class="deploy-step" class:failed={!stepResult.ok}>
+                <div class="step-output-head">
+                  <strong>Step {index + 1}</strong>
+                  <span>{stepResult.exit_code === 0 ? 'OK' : `Exit ${stepResult.exit_code}`}</span>
+                  <span>{stepResult.duration_ms} ms</span>
+                  {#if stepResult.timed_out}<span>Timed out</span>{/if}
+                </div>
+                <code class="deploy-command">{stepResult.command}</code>
+                {#if stepResult.stdout}<pre>{stepResult.stdout}</pre>{/if}
+                {#if stepResult.stderr}<pre class="stderr-output">{stepResult.stderr}</pre>{/if}
+              </section>
+            {/each}
+          </div>
         {/if}
       {/if}
       {#if validationError}<p class="inline-error form-error" role="alert">{validationError}</p>{/if}
@@ -549,18 +586,22 @@
           {#if step < 3}
             <button type="button" class="primary-button" on:click={nextStep}>Next</button>
           {:else}
-            <button type="button" class="primary-button" on:click={runDemo}>Start demo</button>
+            <button type="button" class="primary-button" on:click={runDeploy}>Start deploy</button>
           {/if}
         </div>
-      {:else if simulationState === 'complete'}
-        <span class="footer-note">Demo only — not deployed</span>
+      {:else if deployState === 'complete'}
+        <span class="footer-note success">Deployed successfully</span>
         <button type="button" class="primary-button" on:click={() => dispatch('complete')}>Done</button>
+      {:else if deployState === 'failed'}
+        <button type="button" class="cancel-button" on:click={closeWizard}>Close</button>
+        <button type="button" class="secondary-button" on:click={previousStep}>Back</button>
+        <button type="button" class="primary-button" on:click={runDeploy}>Retry</button>
       {:else}
         <button type="button" class="cancel-button" on:click={closeWizard}>Cancel</button>
-        {#if simulationState === 'idle'}
-          <button type="button" class="primary-button" on:click={runDemo}>Start demo</button>
+        {#if deployState === 'idle'}
+          <button type="button" class="primary-button" on:click={runDeploy}>Start deploy</button>
         {:else}
-          <span class="footer-note">Running UI simulation…</span>
+          <span class="footer-note">Deploying…</span>
         {/if}
       {/if}
     </footer>
@@ -752,7 +793,6 @@
     font-weight: 500;
   }
 
-  .field > span small,
   .field > small {
     margin-left: 6px;
     color: var(--synex-text-muted);
@@ -857,11 +897,22 @@
   }
 
   .text-button {
+    min-height: 34px;
+    padding: 6px 10px;
+    border: 1px solid var(--synex-border-strong);
+    border-radius: 7px;
+    background: transparent;
     color: var(--synex-accent);
     font-size: 13px;
+    transition:
+      color var(--synex-motion-standard) var(--synex-motion-ease),
+      border-color var(--synex-motion-standard) var(--synex-motion-ease),
+      background-color var(--synex-motion-standard) var(--synex-motion-ease);
   }
 
   .text-button:hover {
+    border-color: var(--synex-accent);
+    background: var(--synex-bg-active);
     color: var(--synex-accent-hover);
   }
 
@@ -934,8 +985,7 @@
     margin-bottom: 14px;
   }
 
-  .review-summary span,
-  .demo-badge {
+  .review-summary span {
     padding: 5px 10px;
     border: 1px solid var(--synex-border-strong);
     border-radius: 20px;
@@ -964,80 +1014,63 @@
     overflow-wrap: anywhere;
   }
 
-  .demo-notice {
-    margin: 12px 0 0;
-    padding: 10px 12px;
-    border: 1px solid rgba(255, 123, 0, .42);
-    border-radius: 8px;
-    background: rgba(255, 123, 0, .08);
-    color: var(--synex-text-secondary);
-    font-size: 12px;
-  }
-
-  .demo-notice strong {
-    color: var(--synex-accent);
-  }
-
-  .simulation-banner {
+  .deploy-status {
     display: flex;
     align-items: center;
-    gap: 12px;
-    margin-bottom: 18px;
-    color: var(--synex-warning);
-    font-size: 13px;
-  }
-
-  .demo-badge {
-    border-color: var(--synex-accent);
-    background: var(--synex-bg-active);
-    color: var(--synex-accent);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: .06em;
-  }
-
-  .stage-list {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
     margin-bottom: 14px;
-  }
-
-  .stage-card {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-height: 70px;
-    padding: 12px;
-    border: 1px solid var(--synex-border-default);
-    border-radius: 9px;
+    min-height: 44px;
+    padding: 10px 12px;
+    border: 1px solid var(--synex-border-strong);
+    border-radius: 8px;
     background: #1b2028;
     color: var(--synex-text-secondary);
-    font-size: 12px;
   }
 
-  .stage-card.active {
+  .deploy-status.running {
     border-color: var(--synex-accent);
     background: var(--synex-bg-active);
     color: var(--synex-text-primary);
   }
 
-  .stage-card.done {
+  .deploy-status.success {
     border-color: var(--synex-ok);
     background: var(--synex-ok-bg);
-  }
-
-  .stage-indicator {
-    flex: 0 0 23px;
-    color: var(--synex-text-muted);
-  }
-
-  .stage-card.active .stage-indicator {
-    color: var(--synex-accent);
-  }
-
-  .stage-card.done .stage-indicator {
     color: var(--synex-ok);
+  }
+
+  .deploy-status.error {
+    border-color: var(--synex-danger-fg);
+    background: var(--synex-danger-bg);
+    color: var(--synex-danger-fg);
+  }
+
+  .deploy-spinner {
+    width: 18px;
+    height: 18px;
+    border: 2px solid var(--synex-border-strong);
+    border-top-color: var(--synex-accent);
+    border-radius: 50%;
+    animation: deploy-spin .8s linear infinite;
+  }
+
+  @keyframes deploy-spin {
+    to { transform: rotate(360deg); }
+  }
+
+  .deploy-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .deploy-summary span {
+    padding: 5px 9px;
+    border: 1px solid var(--synex-border-default);
+    border-radius: 16px;
+    color: var(--synex-text-secondary);
+    font-size: 11px;
   }
 
   .terminal {
@@ -1052,18 +1085,46 @@
     font: 11px/1.7 var(--font-mono);
   }
 
-  .terminal p {
-    margin: 0;
+  .deploy-step {
+    margin-bottom: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--synex-border-subtle);
   }
 
-  .terminal .success,
-  .simulation-result {
-    color: var(--synex-ok);
+  .deploy-step:last-child {
+    margin-bottom: 0;
   }
 
-  .simulation-result {
-    margin: 12px 0 0;
-    font-size: 13px;
+  .deploy-step.failed {
+    border-bottom-color: var(--synex-danger);
+  }
+
+  .step-output-head {
+    display: flex;
+    gap: 12px;
+    color: var(--synex-text-muted);
+  }
+
+  .step-output-head strong {
+    color: var(--synex-text-primary);
+  }
+
+  .deploy-command {
+    display: block;
+    margin: 7px 0;
+    color: var(--synex-accent);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .terminal pre {
+    margin: 4px 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .terminal .stderr-output {
+    color: var(--synex-danger-fg);
   }
 
   .form-error {
@@ -1131,6 +1192,10 @@
     font-size: 12px;
   }
 
+  .footer-note.success {
+    color: var(--synex-ok);
+  }
+
   button:focus-visible,
   input:focus-visible,
   select:focus-visible,
@@ -1184,9 +1249,6 @@
       padding: 4px 16px 18px;
     }
 
-    .stage-list {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
   }
 
   @media (max-width: 450px) {
@@ -1208,9 +1270,5 @@
       padding: 12px 16px;
     }
 
-    .stage-card {
-      padding: 9px;
-      font-size: 11px;
-    }
   }
 </style>
