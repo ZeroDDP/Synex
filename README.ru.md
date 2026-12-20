@@ -14,10 +14,9 @@ SSH-терминал, мониторинг в реальном времени, D
 
 <p align="center">
   <a href="https://github.com/ZeroDDP/Synex/releases">
-    <img src="https://img.shields.io/github/v/release/ZeroDDP/Synex?include_prereleases&amp;sort=semver&amp;label=Скачать_Synex&amp;color=D35400&amp;style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Скачать Synex">
+    <img src="https://img.shields.io/github/v/release/ZeroDDP/Synex?include_prereleases&amp;sort=semver&amp;label=Download_Synex&amp;color=D35400&amp;style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Скачать Synex">
   </a>
   <br>
-  <sub>Windows · Linux · macOS</sub>
 </p>
 
 [Возможности](#возможности) · [Архитектура](#архитектура) · [Быстрый старт](#быстрый-старт) · [Настройки](#настройки) · [Разработка](#разработка) · [План](#план) · [Команда](#команда)
