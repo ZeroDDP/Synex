@@ -17,7 +17,6 @@ SSH terminal, live monitoring, Docker, SFTP and git deploys in a single desktop 
     <img src="https://img.shields.io/github/v/release/ZeroDDP/Synex?include_prereleases&amp;sort=semver&amp;label=Download_Synex&amp;color=D35400&amp;style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download Synex">
   </a>
   <br>
-  <sub>Windows · Linux · macOS</sub>
 </p>
 
 [Features](#features) · [Architecture](#architecture) · [Quick start](#quick-start) · [Configuration](#configuration) · [Development](#development) · [Roadmap](#roadmap) · [Team](#team)
