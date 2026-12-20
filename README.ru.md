@@ -222,7 +222,7 @@ cd ../core
 cargo test
 ```
 
-**CI** проверяет стиль кода и запускает тесты backend на Linux, Windows и macOS, включая отдельную проверку с эмулятором shell. Интеграционные тесты на Linux используют воркер из репозитория и воркер, собранный из `core/`. Релизная матрица собирает Windows x64, Linux x64 и macOS для двух архитектур. GitHub зеркалирует ветки и теги в [CodeLab](https://codelab.tpu.ru/zeroddp/synex), где настроены проверки backend и Rust через GitLab CI.
+**GitHub Actions** проверяет стиль кода и запускает тесты backend на Linux, Windows и macOS, включая отдельную проверку с эмулятором shell. Интеграционные тесты на Linux используют воркер из репозитория и воркер, собранный из `core/`. Релизная матрица собирает Windows x64, Linux x64 и macOS для двух архитектур. GitHub зеркалирует ветки и теги в [CodeLab](https://codelab.tpu.ru/zeroddp/synex).
 
 **Как участвовать:** одна задача — одна ветка (`backend/…`, `core/…`, `frontend/…`),
 pull request в `main` с зелёными проверками. Подробнее: [CONTRIBUTING.ru.md](CONTRIBUTING.ru.md).
