@@ -490,6 +490,7 @@
 {#if deployOpen}
   <DockerDeployWizard
     serverLabel={serverLabel}
+    sessionId={currentSessionId}
     images={deployImages}
     imagesLoading={deployImagesLoading}
     imagesError={deployImagesError}
