@@ -42,16 +42,16 @@ workspace, and every part of it is a plugin you can switch on or off while the a
 
 ## Features
 
-| | Module | What it does | Backend | UI |
-|---|---|---|:---:|:---:|
-| 🔐 | **SSH** | Several sessions at once with a terminal each, encrypted key vault, saved connections. Server keys are verified on first use (TOFU); keys already in `~/.ssh/known_hosts` are trusted automatically | ✅ | ✅ |
-| 📈 | **Monitoring** | CPU, RAM, disks, network and GPU of every connected server, streamed to the UI twice a second, with avg / min / max over a window | ✅ | ✅ |
-| 🔔 | **Alerts** | CPU, memory, disk, GPU temperature and "server does not respond" thresholds for every connected server, with history and acknowledgement | ✅ | 🚧 |
-| 📜 | **Logs** | systemd journal with filters by unit, level, time and text, log files from `/var/log`, both live | ✅ | 🚧 |
-| 🐳 | **Docker** | Container actions and recent logs. Live logs are available through the WebSocket API | ✅ | 🚧 |
-| 📁 | **Files** | Remote directory tree, search, moving entries between directories and drop uploads. The API supports a local pane and folder transfers | ✅ | 🚧 |
-| 🚀 | **Git** | The Rust worker runs status, history, fetch, fast-forward pull and deploy over SSH | ✅ | 🚧 |
-| 🧩 | **Plugins** | Every module is a plugin: enable or disable it at runtime, the choice survives a restart | ✅ | — |
+| Module | What it does | Backend | UI |
+|---|---|:---:|:---:|
+| **SSH** | Several sessions at once with a terminal each, encrypted key vault, saved connections. Server keys are verified on first use (TOFU); keys already in `~/.ssh/known_hosts` are trusted automatically | ✅ | ✅ |
+| **Monitoring** | CPU, RAM, disks, network and GPU of every connected server, streamed to the UI twice a second, with avg / min / max over a window | ✅ | ✅ |
+| **Alerts** | CPU, memory, disk, GPU temperature and "server does not respond" thresholds for every connected server, with history and acknowledgement | ✅ | 🚧 |
+| **Logs** | systemd journal with filters by unit, level, time and text, log files from `/var/log`, both live | ✅ | 🚧 |
+| **Docker** | Container actions and recent logs. Live logs are available through the WebSocket API | ✅ | 🚧 |
+| **Files** | Remote directory tree, search, moving entries between directories and drop uploads. The API supports a local pane and folder transfers | ✅ | ✅ |
+| **Git** | The Rust worker runs status, history, fetch, fast-forward pull and deploy over SSH | ✅ | 🚧 |
+| **Plugins** | Every module is a plugin: enable or disable it at runtime, the choice survives a restart | ✅ | — |
 
 ✅ done · 🚧 in progress
 
@@ -244,34 +244,12 @@ into `main` with green checks. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <!-- TODO(release): ссылка на CHANGELOG или страницу релизов после v1.0.0-rc1 -->
 
-### Team status on main
-
-Files accepts local files dropped onto a remote folder and moves remote entries within the active SSH session. Breadcrumbs and the `..` row navigate to parent folders. The screen shows upload and move status. [PR #85](https://github.com/ZeroDDP/Synex/pull/85) · [Changelog](CHANGELOG.md)
-
-| Team | Available |
-|---|---|
-| Backend | Git REST operations use the Rust worker. The PTY WebSocket handles input, resize, output and cleanup. Desktop downloads use a system Save dialog and the Files transfer list |
-| Core | Git actions and a Linux x64 musl artifact in CI joined the existing SSH, Docker, SFTP and PTY support. [PR #88](https://github.com/ZeroDDP/Synex/pull/88) |
-| Frontend | Local uploads and remote moves by drag and drop, breadcrumb and parent navigation, move status |
-| Design | Files highlights drop targets and displays move states |
-| Release | 0.8.2 shipped for Windows x64, Linux x64 and both macOS architectures, with a separate WebView memory report on Windows and Linux |
-
-Core and Backend already provide the PTY contract. The Terminal screen currently uses command mode.
-
-## Team status for 0.4.0
-
-| Team | Implemented | Open |
-|---|---|---|
-| Backend | External plugin IPC and REST/WS with the test host, Docker and cancellation via Rust, batched SFTP link checks | End-to-end verification with the real plugin host and upgrade testing with user data |
-| Core | Windows/Linux/macOS workers, Docker Engine over SSH, SSH and SFTP cancellation | PTY and SSH output streaming over IPC, a plugin host executable, cheaper symlink metadata and reusable SFTP channels |
-| Frontend | SSH session selection, updated Terminal and one listing per Files navigation ([#64](https://github.com/ZeroDDP/Synex/pull/64), [#65](https://github.com/ZeroDDP/Synex/pull/65)) | PTY terminal, external plugin installation UI and acceptance of the Docker/Git flows |
-
 ## Team
 
 **ZeroDDP** — student software development team, Tomsk Polytechnic University (ESITR).
 
-| | Role |
-|---|---|
+| Participant | Role |
+| --- | --- |
 | [Danil Tyustin](https://github.com/Rinneway) | Backend & logic |
 | [Ivan Blinnikov](https://github.com/MAGVANCHiK) | Core (Rust) |
 | [Ilya Kolesnikov](https://github.com/Prefifix) | Frontend |
