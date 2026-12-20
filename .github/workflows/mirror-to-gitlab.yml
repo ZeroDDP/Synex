@@ -41,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Push branches and tags to CodeLab
@@ -61,7 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
       - name: Copy releases and binaries to CodeLab
         env:
