@@ -9,9 +9,16 @@ for Windows, Linux and macOS.
 
 ## Unreleased
 
+## [0.8.4] - 2026-12-20
+
+- The Docker screen can deploy a registry image or build a container from a Git repository. The wizard configures ports, environment variables, bind mounts and the restart policy, and shows the result of each step. [PR #95](https://github.com/ZeroDDP/Synex/pull/95)
+- The Docker REST API deploys existing Compose projects and individual containers through the Rust worker. Compose runs on the target server. Bundled workers now support Docker CLI and Compose actions. [Core PR #92](https://github.com/ZeroDDP/Synex/pull/92) · [Backend PR #93](https://github.com/ZeroDDP/Synex/pull/93)
 - The Rust worker now exposes Git actions over SSH, including repository inspection, branch and tag operations, staging, commits and deployment. [PR #88](https://github.com/ZeroDDP/Synex/pull/88)
-- The existing Git REST API now sends status, history, fetch, fast-forward pull and deployment requests to the Rust worker. An older worker returns `git_worker_unsupported` with HTTP 503.
+- The existing Git REST API now sends status, history, fetch, fast-forward pull and deployment requests to the Rust worker. An older worker returns `git_worker_unsupported` with HTTP 503. [PR #89](https://github.com/ZeroDDP/Synex/pull/89)
 - Updated the bundled workers for Windows x64, Linux x64 and both macOS architectures from the merged Core change. Backend CI exercises Git and interactive PTY with the bundled Linux worker and the source-built worker.
+- Updated Vite to 8.4.4 and the Svelte Vite plugin to 7.3.3. [PR #95](https://github.com/ZeroDDP/Synex/pull/95)
+- GitHub Actions mirrors branches and tags to CodeLab. GitLab CI defines backend and Rust checks, and the mirror can copy published release assets to the GitLab Package Registry. [PR #94](https://github.com/ZeroDDP/Synex/pull/94)
+- The release workflow checks that both changelogs contain the build version and requires release notes before publishing.
 
 ## [0.8.2] - 2026-12-13
 
