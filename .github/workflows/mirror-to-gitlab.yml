@@ -2,25 +2,70 @@ name: Mirror to GitLab
 
 on:
   push:
-    branches:
-      - '**'
-    tags:
-      - '**'
+    branches: ['**']
+    tags: ['**']
+  release:
+    types: [published]
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      copy_releases:
+        description: Copy published releases and assets after mirroring refs
+        type: boolean
+        default: true
+      release_tag:
+        description: Copy only this release tag, or leave blank for all releases
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitlab-mirror
+  cancel-in-progress: false
 
 jobs:
   mirror:
+    if: >-
+      github.repository == 'ZeroDDP/Synex' &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
+          ref: main
           fetch-depth: 0
-
-      - name: Push to GitLab
+          persist-credentials: false
+      - name: Push branches and tags to CodeLab
         env:
-          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
-          GITLAB_REPO: codelab.tpu.ru/zeroddp/synex.git
-        run: |
-          git remote add gitlab "https://oauth2:${GITLAB_TOKEN}@${GITLAB_REPO}"
-          git push gitlab --all --force
-          git push gitlab --tags --force
+          GITLAB_SYNEX: ${{ secrets.GITLAB_SYNEX }}
+        run: bash .github/scripts/mirror-gitlab.sh
+
+  releases:
+    needs: mirror
+    if: >-
+      github.event_name == 'workflow_run' ||
+      github.event_name == 'release' ||
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.copy_releases)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Copy releases and binaries to CodeLab
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITLAB_RELEASE_TOKEN: ${{ secrets.GITLAB_RELEASE_TOKEN || secrets.GITLAB_SYNEX }}
+          SYNEX_RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name || '' }}
+        run: python3 .github/scripts/copy_gitlab_releases.py
