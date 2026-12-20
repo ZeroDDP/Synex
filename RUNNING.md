@@ -222,6 +222,14 @@ For example, query `/api/git/sessions/{id}/status?path=%7E%2Fapp` for `~/app`. F
 
 `GIT_TIMEOUT` sets the limit for each Git command in status, log, fetch and pull. The worker accepts whole seconds from 1 to 3600. The Git steps inside deploy use the worker's 120-second default. The deploy request's `timeout` applies to the optional command only.
 
+### Docker deployment
+
+On the server, install Docker Engine and Docker Compose v2. The SSH user needs permission to use Docker, and the server needs access to the image registry or Git repository. Configure any required credentials on the server.
+
+In Synex, open an SSH session and go to **Docker → Deploy**. Choose a registry image or a Git repository with a branch and Dockerfile. Set the container name, ports, environment variables, bind mounts and restart policy as needed. Review the configuration and select **Start deploy**. The wizard displays each command's result once the request completes. After success, check the container and its logs in Docker.
+
+To deploy an existing Compose project from a directory on the server, call `POST /api/docker/sessions/{id}/deploy`. The wizard uses `POST /api/docker/sessions/{id}/deploy/container`. In either response, check `ok` and each item in `steps` even when HTTP returns 200. With `DEBUG=true` and the Docker plugin enabled, see both routes at `/api/docs` and the schema at `/api/openapi.json` on the backend port.
+
 ### Interactive SSH terminal API
 
 The Terminal screen in this build still uses command mode. To try the interactive shell from a WebSocket client, start Synex with the bundled or a current Core worker, open an SSH session, and connect to `/api/ssh/sessions/{id}/pty?cols=80&rows=24`. With a worker that predates PTY, the endpoint responds with `ssh_pty_unsupported`. Windows Credential Manager, macOS Keychain and Linux Secret Service supply the default SSH vault master key.

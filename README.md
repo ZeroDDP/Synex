@@ -47,7 +47,7 @@ workspace, and every part of it is a plugin you can switch on or off while the a
 | **Monitoring** | CPU, RAM, disks, network and GPU of every connected server, streamed to the UI twice a second, with avg / min / max over a window | ✅ | ✅ |
 | **Alerts** | CPU, memory, disk, GPU temperature and "server does not respond" thresholds for every connected server, with history and acknowledgement | ✅ | 🚧 |
 | **Logs** | systemd journal with filters by unit, level, time and text, log files from `/var/log`, both live | ✅ | 🚧 |
-| **Docker** | Container actions and recent logs. Live logs are available through the WebSocket API | ✅ | 🚧 |
+| **Docker** | Container actions, recent logs and a deploy wizard for registry images or Git repositories. WebSocket clients can subscribe to live logs | ✅ | ✅ |
 | **Files** | Remote directory tree, search, moving entries between directories and drop uploads. The API supports a local pane and folder transfers | ✅ | ✅ |
 | **Git** | The Rust worker runs status, history, fetch, fast-forward pull and deploy over SSH | ✅ | 🚧 |
 | **Plugins** | Every module is a plugin: enable or disable it at runtime, the choice survives a restart | ✅ | — |
@@ -83,7 +83,7 @@ flowchart LR
 |---|---|---|---|
 | UI | [`frontend/`](frontend) | Svelte 5, Vite | Screens, live charts, terminal |
 | Backend | [`backend/`](backend) | Python 3.12, FastAPI, WebSockets, uv | API for the UI, plugins, data bus; starts and supervises the worker |
-| Core | [`core/`](core) | Rust, tokio, russh, russh-sftp | SSH sessions, SFTP, server metrics |
+| Core | [`core/`](core) | Rust, tokio, russh, russh-sftp | SSH sessions and PTY, SFTP, server metrics, Docker and Git IPC |
 
 **Plugins** (`backend/app/plugins/`):
 
@@ -95,7 +95,7 @@ flowchart LR
 | `monitor` | 0.2.0 | `ssh` | `/api/monitor` and the `metrics` stream in `/ws` |
 | `alerts` | 0.1.0 | `monitor` | `/api/alerts` — alerts of all servers by metric thresholds, `alert` events in `/ws` |
 | `logs` | 0.1.0 | `ssh` | `/api/logs` — systemd journal and log files of a server, live log WebSocket |
-| `docker` | 0.2.0 | `ssh` | `/api/docker` — containers, logs, live log WebSocket |
+| `docker` | 0.2.0 | `ssh` | `/api/docker` — containers, logs and WebSocket streams, Compose project and container deployment |
 | `git` | 0.1.0 | `ssh` | `/api/git` — status, log, fetch, pull, deploy |
 | `sftp` | 0.1.0 | `ssh` | `/api/sftp` — files and folders, transfers with progress in `/ws` |
 
@@ -156,6 +156,8 @@ cd frontend && npm run dev                # terminal 2: UI on http://localhost:5
 No server at hand? Set `WS_FAKE_METRICS=true` in `backend/.env` and the dashboard shows a demo server.
 Health check: http://127.0.0.1:8000/api/health. Step-by-step guide and troubleshooting: **[RUNNING.md](RUNNING.md)**.
 
+To deploy a container from a registry image or Git repository, follow [Docker deployment](RUNNING.md#docker-deployment).
+
 ### Download
 
 Ready builds are on the [releases page](https://github.com/ZeroDDP/Synex/releases):
@@ -180,7 +182,7 @@ All settings live in `backend/.env`; every one of them is described in
 | `OPENSSH_KNOWN_HOSTS` | `true` | Trust servers whose keys are already in `~/.ssh/known_hosts` |
 | `PLUGINS_REMEMBER` | `true` | Keep plugins switched at runtime switched after a restart |
 | `SFTP_FOLDER_LIMIT` | `100000` | Max files and folders in one folder transfer |
-| `DEBUG` | `false` | Swagger UI at http://127.0.0.1:8000/api/docs |
+| `DEBUG` | `false` | When enabled, serves Swagger UI at `/api/docs` and the OpenAPI schema at `/api/openapi.json` |
 
 ## Development
 
@@ -218,9 +220,7 @@ cd ../core
 cargo test
 ```
 
-**CI** on every pull request: lint, backend tests on Linux, Windows and macOS (plus an
-emulated-shell run), integration tests with the bundled worker and with a worker built from
-`core/`, Rust builds for Linux and Windows.
+**CI** runs lint and backend tests on Linux, Windows and macOS, including an emulated-shell job. Linux integration checks use the bundled worker and a worker built from `core/`. The release matrix builds Windows x64, Linux x64 and both macOS architectures. GitHub mirrors branches and tags to [CodeLab](https://codelab.tpu.ru/zeroddp/synex), where GitLab CI is configured to run backend and Rust checks.
 
 **Contributing:** one task, one branch (`backend/…`, `core/…`, `frontend/…`), pull requests
 into `main` with green checks. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -229,12 +229,13 @@ into `main` with green checks. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - [x] SSH sessions, key vault, saved connections, server key verification
 - [x] Live monitoring: CPU, RAM, disks, network, GPU
-- [x] Docker: containers and live logs
+- [x] Docker: containers, live log API and a deploy wizard for registry images and Git sources
 - [x] SFTP: files and whole folders with verification
-- [x] Git: pull and deploy
+- [x] Git: status, history, fetch, fast-forward pull and deploy through Rust
 - [x] Plugin manager: switch modules at runtime
 - [x] UI: Terminal, Files and Docker screens
-- [ ] UI: Git screen and external plugin installation
+- [ ] UI: connect Terminal to the interactive PTY API, add a Git screen and external plugin installation
+- [x] CI: GitHub to CodeLab branch and tag mirroring
 - [x] Desktop builds for Windows, Linux and macOS (v0.1.0)
 - [ ] Release Candidate v1.0.0-rc1
 - [x] Cancel SSH commands and companion SFTP transfers in the worker

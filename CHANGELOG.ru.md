@@ -9,9 +9,16 @@ Windows, Linux и macOS.
 
 ## Невыпущенное
 
+## [0.8.4] - 2026-12-20
+
+- На экране Docker можно развернуть образ из реестра или собрать контейнер из Git-репозитория. Мастер настраивает порты, переменные окружения, точки монтирования и политику перезапуска, затем показывает результат каждого шага. [PR #95](https://github.com/ZeroDDP/Synex/pull/95)
+- Docker REST API разворачивает существующие Compose-проекты и отдельные контейнеры через Rust-воркер. Compose выполняется на целевом сервере. Воркеры в сборках поддерживают Docker CLI и Compose. [Core PR #92](https://github.com/ZeroDDP/Synex/pull/92) · [Backend PR #93](https://github.com/ZeroDDP/Synex/pull/93)
 - Rust-воркер получил Git-команды по SSH, включая сведения о репозитории, операции с ветками и тегами, подготовку коммитов и деплой. [PR #88](https://github.com/ZeroDDP/Synex/pull/88)
-- Существующие маршруты Git REST API передают в Rust-воркер статус, историю, fetch, pull с fast-forward и деплой. Для старого воркера API возвращает HTTP 503 с кодом `git_worker_unsupported`.
+- Существующие маршруты Git REST API передают в Rust-воркер статус, историю, fetch, pull с fast-forward и деплой. Для старого воркера API возвращает HTTP 503 с кодом `git_worker_unsupported`. [PR #89](https://github.com/ZeroDDP/Synex/pull/89)
 - Обновлены воркеры в репозитории для Windows x64, Linux x64 и двух архитектур macOS. Backend CI проверяет Git и интерактивный PTY с воркером из репозитория и с воркером, собранным из исходников.
+- Vite обновлён до 8.4.4, плагин Svelte для Vite — до 7.3.3. [PR #95](https://github.com/ZeroDDP/Synex/pull/95)
+- GitHub Actions переносит ветки и теги в CodeLab. В GitLab CI настроены проверки backend и Rust. Зеркало может копировать файлы опубликованных релизов в GitLab Package Registry. [PR #94](https://github.com/ZeroDDP/Synex/pull/94)
+- Релизный workflow проверяет наличие версии в обоих changelog и текста примечаний перед публикацией.
 
 ## [0.8.2] - 2026-12-13
 

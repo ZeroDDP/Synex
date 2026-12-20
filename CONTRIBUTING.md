@@ -44,11 +44,15 @@ For Files changes, use a temporary directory on the test server. Create a folder
 
 For drag-and-drop changes, upload onto a specific folder, move a remote entry between directories and navigate with `..`. In the native window, download the file, save it and compare it with the original. When investigating live Docker logs, compare the timestamp, stream and text of each record. Docker can timestamp stdout and stderr records identically.
 
+For Docker Deploy changes, run `uv run pytest tests/test_docker_deploy.py` from `backend/`. To check deployment through the Rust worker, run `uv run pytest -m integration -k docker_deploy` on a Linux test host with local OpenSSH, Docker Engine and Compose v2. For UI changes, try a registry image and a Git repository, then check that the wizard reports failed steps and Docker lists the successful deployment.
+
 ## Pre-release
 
 Merge the changes and check the Windows, Linux, macOS Intel and macOS ARM64 matrix. Align `VERSION`, the Python package version and both changelog entries at the commit you tag. Pushing `vX.Y.Z` starts publishing. The release includes the MIT license. Store Apple signing and API keys in GitHub Secrets for the release environment.
 
-After changing the Python package version, refresh its lockfile with `uv lock --project backend`. Wait for the release matrix on UI and dependency PRs. Before pushing the tag, check that it points to current `origin/main` and that both changelogs contain its entry.
+After changing the Python package version, refresh its lockfile with `uv lock --project backend` and check it with `uv lock --project backend --check`. Wait for the release matrix on UI and dependency PRs. Before pushing the tag, check that it points to current `origin/main` and that both changelogs contain its entry. The release workflow publishes the English entry with the build and memory reports.
+
+CodeLab mirrors GitHub branches and tags. For changes that belong only on CodeLab, create a dedicated branch such as `codelab/ci` there. Keep its name unique across the two repositories and leave CodeLab's mirrored `main` available for updates from GitHub.
 
 ## What must not be committed
 

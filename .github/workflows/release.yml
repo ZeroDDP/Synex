@@ -75,11 +75,18 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
-      - name: Check backend package version and lockfile
+      - name: Check version, lockfile and changelogs
         shell: bash
         run: |
           uv run --no-project --python 3.12 python -c "from pathlib import Path; import tomllib; version = Path('VERSION').read_text().strip(); package = tomllib.loads(Path('backend/pyproject.toml').read_text(encoding='utf-8'))['project']['version']; assert version == package, f'VERSION is {version}, backend package version is {package}'"
           uv lock --project backend --check
+          version="$(tr -d '[:space:]' < VERSION)"
+          for changelog in CHANGELOG.md CHANGELOG.ru.md; do
+            if ! awk -v heading="## [$version] - " 'index($0, heading) == 1 { found = 1; exit } END { exit !found }' "$changelog"; then
+              echo "::error file=$changelog::Missing changelog entry for $version"
+              exit 1
+            fi
+          done
       - uses: actions/setup-node@v5
         with:
           node-version: "22"
@@ -193,11 +200,15 @@ jobs:
       - name: Release notes from CHANGELOG.md
         run: |
           version="${GITHUB_REF_NAME#v}"
-          awk -v v="$version" '
-            $0 ~ "^## \\[" v "\\]" { show = 1; next }
+          awk -v heading="## [$version] - " '
+            index($0, heading) == 1 { show = 1; next }
             show && /^## \[/ { exit }
             show { print }
           ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error file=CHANGELOG.md::No release notes for $version"
+            exit 1
+          fi
           { echo; echo "### Memory"; echo; cat memory.md; } >> notes.md
           cat notes.md
       - name: GitHub Release

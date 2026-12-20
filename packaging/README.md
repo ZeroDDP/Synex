@@ -14,9 +14,9 @@ runs the shared steps in [`build.py`](build.py).
 
 The version comes from [`VERSION`](../VERSION). Next to the archives: `SHA256SUMS.txt`.
 
-The release workflow builds every worker from the tagged `core/` source. Linux uses Ubuntu 22.04 for its glibc baseline. The bundled Linux x64 worker uses the same CI runner baseline and requires glibc 2.34 or later. Bundled workers for all four targets support Git IPC and SSH PTY. The Terminal screen is still in command mode.
+The release workflow builds every worker from the tagged `core/` source. Linux uses Ubuntu 22.04 for its glibc baseline. The bundled Linux x64 worker uses the same CI runner baseline and requires glibc 2.34 or later. Workers for all four targets support Git, Docker Deploy and SSH PTY over IPC. The Terminal screen uses command mode.
 
-When checking an archive produced after a Core update, use a test SSH server to verify Git status, fetch and a fast-forward pull. Run the PTY WebSocket check against the worker shipped in that archive. The current smoke checks verify that the worker starts and the UI loads.
+When checking an archive after a Core update, verify Git status, fetch and a fast-forward pull against a test SSH server. Run the PTY WebSocket check using the worker from the archive. For Docker Deploy, open the wizard against a test host with Compose v2, deploy an image and check the result and container logs. The packaging smoke test verifies startup and UI loading. Backend integration tests cover operations on an SSH server.
 
 ## What you need
 
@@ -58,7 +58,7 @@ bash packaging/macos/build.sh --from-core   # macOS: worker built for the host C
 With PowerShell 7 `pwsh packaging\windows\build.ps1` works too. `-NoInstaller` skips the
 Windows installer.
 
-To include an external plugin host, pass `--plugin-host /path/to/synex_plugin_host` to `build.py` or to the platform builder. Supply a native executable for the build target. The build smoke test checks that the packaged host returns its plugin registry. Set `SYNEX_PLUGIN_HOST_PATH` to override the bundled location at runtime. The 0.8.2 release matrix uses the default build without an external host.
+To include an external plugin host, pass `--plugin-host /path/to/synex_plugin_host` to `build.py` or to the platform builder. Supply a native executable for the build target. The build smoke test checks that the packaged host returns its plugin registry. Set `SYNEX_PLUGIN_HOST_PATH` to override the bundled location at runtime. The release matrix uses the default build without an external host.
 
 ## What a build does
 
@@ -150,8 +150,7 @@ With `--window`, the sampler waits for WebView child processes and writes `memor
 
 ## Releasing
 
-1. Put the new version into `VERSION` and describe it in `CHANGELOG.md` and
-   `CHANGELOG.ru.md` (a `## [X.Y.Z] - date` section).
+1. Set `VERSION` and the version in `backend/pyproject.toml`, then run `uv lock --project backend`. Add a `## [X.Y.Z] - date` section to `CHANGELOG.md` and `CHANGELOG.ru.md`.
 2. Merge into `main`, then tag the fresh `main`:
 
    **PowerShell** (Windows):
