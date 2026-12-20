@@ -220,7 +220,7 @@ cd ../core
 cargo test
 ```
 
-**CI** runs lint and backend tests on Linux, Windows and macOS, including an emulated-shell job. Linux integration checks use the bundled worker and a worker built from `core/`. The release matrix builds Windows x64, Linux x64 and both macOS architectures. GitHub mirrors branches and tags to [CodeLab](https://codelab.tpu.ru/zeroddp/synex), where GitLab CI is configured to run backend and Rust checks.
+**GitHub Actions** runs lint and backend tests on Linux, Windows and macOS, including an emulated-shell job. Linux integration checks use the bundled worker and a worker built from `core/`. The release matrix builds Windows x64, Linux x64 and both macOS architectures. GitHub mirrors branches and tags to [CodeLab](https://codelab.tpu.ru/zeroddp/synex).
 
 **Contributing:** one task, one branch (`backend/…`, `core/…`, `frontend/…`), pull requests
 into `main` with green checks. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
