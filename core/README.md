@@ -921,13 +921,13 @@ The tests do not cover this scenario automatically.
 - **Folder transfer** (`sftp_upload_dir`, `sftp_download_dir`).
 - **musl in desktop release packages**. CI builds `x86_64-unknown-linux-musl` in `rust.yml`; the release still ships the glibc Linux worker.
 
-The backend passes the confirmed `host_key_fingerprint` to the worker and routes Docker operations through `docker_*` IPC. The Docker screen added in 0.5.0 uses the backend API. The Git REST plugin uses `git_status`, `git_log`, `git_fetch`, `git_pull` and `git_deploy`. The remaining actions in section 5.7 are available to IPC clients.
+The backend passes the confirmed `host_key_fingerprint` to the worker and routes Docker operations through `docker_*` IPC. In Synex 0.8.4 the Docker wizard calls the backend deploy endpoint. The backend uploads a temporary Compose manifest over SFTP, calls `docker_deploy` and removes the manifest. The Git REST plugin uses `git_status`, `git_log`, `git_fetch`, `git_pull` and `git_deploy`. The other actions in section 5.7 are available to IPC clients.
 
 Backend exposes a PTY WebSocket described in [RUNNING.md](../RUNNING.md#interactive-ssh-terminal-api). The desktop Terminal screen uses command mode. The PTY WebSocket uses a dedicated IPC connection for its companion SSH session. If cancellation is acknowledged without a final `closed` event, backend times out and releases the companion. Core follow-ups include output streaming for regular SSH commands, a separate `synex_plugin_host`, reusable SFTP channels, link-target metadata and preserving UTF-8 across Docker chunks.
 
 ## 10. Docker
 
-Docker runs on the remote server. The worker does not expose any port: it opens a `direct-streamlocal@openssh.com` channel to `/var/run/docker.sock` inside the same SSH session and speaks plain HTTP over it (client: `bollard` with a custom transport).
+Docker runs on the remote server. For Engine operations, the worker opens a `direct-streamlocal@openssh.com` channel to `/var/run/docker.sock` inside the SSH session. The `bollard` client sends HTTP over that channel. Deploy and the other CLI actions in section 10.1 run Docker commands over SSH exec.
 
 How it works:
 

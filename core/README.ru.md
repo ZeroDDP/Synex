@@ -921,13 +921,13 @@ SFTP-действия используют ту же SSH-сессию, что и
 
 ### Интеграция с Synex
 
-Готовые воркеры Windows x64, Linux x64, macOS Intel и Apple Silicon поставляются с Synex. Backend передаёт подтверждённый `host_key_fingerprint` и вызывает `docker_*` через IPC. Экран Docker из 0.5.0 использует API Backend. Git REST API использует `git_status`, `git_log`, `git_fetch`, `git_pull` и `git_deploy`. Остальные действия из раздела 5.7 доступны через IPC.
+Готовые воркеры Windows x64, Linux x64, macOS Intel и Apple Silicon поставляются с Synex. Backend передаёт подтверждённый `host_key_fingerprint` и вызывает `docker_*` через IPC. В Synex 0.8.4 мастер Docker обращается к Backend API. Backend отправляет временный Compose-манифест по SFTP, вызывает `docker_deploy` и удаляет манифест. Git REST API использует `git_status`, `git_log`, `git_fetch`, `git_pull` и `git_deploy`. Остальные действия из раздела 5.7 доступны через IPC.
 
 Backend предоставляет [WebSocket для PTY](../RUNNING.ru.md#api-интерактивного-ssh-терминала). Экран Terminal использует командный режим. PTY WebSocket работает через отдельное IPC-подключение служебной SSH-сессии. Если после подтверждения отмены нет финального события `closed`, Backend завершает ожидание по тайм-ауту и освобождает служебную сессию. В Core остаются потоковые ответы обычного SSH, отдельный `synex_plugin_host`, переиспользование SFTP-канала, метаданные цели ссылок и восстановление UTF-8 на границах чанков Docker.
 
 ## 10. Docker
 
-Docker работает на удалённом сервере. Воркер не открывает порт наружу: в той же SSH-сессии открывается канал `direct-streamlocal@openssh.com` к `/var/run/docker.sock`, и по нему идёт обычный HTTP (клиент — `bollard`, custom transport).
+Docker работает на удалённом сервере. Для операций с Engine воркер открывает канал `direct-streamlocal@openssh.com` к `/var/run/docker.sock` внутри SSH-сессии. Клиент `bollard` передаёт по нему HTTP. Деплой и остальные CLI-действия из раздела 10.1 запускают команды Docker через SSH exec.
 
 Как устроено:
 
