@@ -50,6 +50,8 @@
   let searchAddon;
   let completionPending = false;
   let lastCompletion = null;
+  let lastPtyCols = 0;
+  let lastPtyRows = 0;
   let connectionNames = [];
   let connectionsLoading = true;
   let connectingConnectionId = '';
@@ -91,7 +93,10 @@
 
   $: if (mounted && !hidden) {
     requestAnimationFrame(() => {
-      if (mounted && !hidden && terminalHost && terminalHost.clientWidth > 0) fitAddon?.fit();
+      if (mounted && !hidden && terminalHost && terminalHost.clientWidth > 0) {
+        fitAddon?.fit();
+        sendTerminalResize();
+      }
     });
   }
 
@@ -132,7 +137,8 @@
   function writeTerminal(text) {
     const currentTerminal = terminal;
     if (!currentTerminal) return;
-    const shouldScroll = currentTerminal.buffer.active.viewportY === currentTerminal.buffer.active.baseY;
+    const shouldScroll =
+      currentTerminal.buffer.active.viewportY >= currentTerminal.buffer.active.baseY;
     currentTerminal.write(text, () => {
       requestAnimationFrame(() => {
         if (shouldScroll && mounted && terminal === currentTerminal) currentTerminal.scrollToBottom();
@@ -204,9 +210,15 @@
     if (!mounted || !sessionId || selectedSessionId !== sessionId || sessionClosed) return;
     closeTerminalSocket();
     terminalState = 'connecting';
+    lastPtyCols = 0;
+    lastPtyRows = 0;
     let timedOut = false;
     const wsBaseUrl = BACKEND_URL.replace(/^http/, 'ws');
-    const url = `${wsBaseUrl}/api/ssh/sessions/${encodeURIComponent(sessionId)}/ws?since=${lastSeq}`;
+    const cols = terminal?.cols || 80;
+    const rows = terminal?.rows || 24;
+    const url =
+      `${wsBaseUrl}/api/ssh/sessions/${encodeURIComponent(sessionId)}/pty` +
+      `?cols=${encodeURIComponent(cols)}&rows=${encodeURIComponent(rows)}`;
     let socket;
 
     try {
@@ -223,6 +235,10 @@
       timedOut = true;
       socket.close();
     }, CONNECTION_TIMEOUT_MS);
+
+    socket.onopen = () => {
+      sendTerminalResize();
+    };
 
     socket.onmessage = (event) => {
       let message;
@@ -248,6 +264,16 @@
         }
         return;
       }
+      if (event.code === 4409) {
+        terminalState = 'error';
+        terminalError = 'This SSH terminal is already open in another tab.';
+        return;
+      }
+      if (event.code === 4406) {
+        terminalState = 'error';
+        terminalError = 'This worker does not support interactive PTY terminals.';
+        return;
+      }
 
       terminalState = 'reconnecting';
       setTerminalError(
@@ -264,40 +290,41 @@
   }
 
   function handleTerminalMessage(message) {
-    if (!isRecord(message) || typeof message.type !== 'string' || !Number.isFinite(message.ts)) {
+    if (!isRecord(message) || typeof message.type !== 'string') {
       setTerminalError('Terminal received an invalid message; it was ignored.');
       return;
     }
 
-    if (message.type === 'hello') {
-      if (!isRecord(message.data) || !isRecord(message.data.session)) {
-        setTerminalError('Terminal received invalid session details.');
+    if (message.type === 'started') {
+      if (
+        !isRecord(message.data) ||
+        !Number.isInteger(message.data.cols) ||
+        !Number.isInteger(message.data.rows)
+      ) {
+        setTerminalError('Terminal received invalid PTY startup details.');
         return;
       }
-      activeSession = message.data.session;
       clearConnectionTimers();
       reconnectDelay = 1000;
       terminalState = 'connected';
       terminalError = '';
-      if (message.data.replay?.gap) {
-        writeBlock('Some earlier output is no longer available.', '33');
-      }
       if (!terminalHasStarted) {
-        writeBlock(`Connected to ${activeSession.host}:${activeSession.port}.`, '32');
-        writePrompt();
         terminalHasStarted = true;
         terminal.focus();
       }
+      sendTerminalResize();
       return;
     }
 
     if (message.type === 'output') {
-      handleOutput(message.data);
+      const data = typeof message.data?.data === 'string' ? message.data.data : null;
+      if (data !== null) writeTerminal(data);
+      else setTerminalError('Terminal received invalid PTY output.');
       return;
     }
 
     if (message.type === 'closed') {
-      sessionClosed = true;
+      if (message.data?.cause === 'session_closed') sessionClosed = true;
       terminalState = 'closed';
       writeBlock(`SSH session closed (${message.data?.reason || 'unknown reason'}).`, '31');
       void loadSessions();
@@ -308,32 +335,8 @@
       const detail = typeof message.data?.detail === 'string'
         ? message.data.detail
         : 'The terminal backend returned an error.';
-      const requestId = typeof message.data?.request_id === 'string' ? message.data.request_id : '';
-      if (message.data?.error === 'ssh_interactive_command' && requestId) {
-        interactivePrompt = {
-          command: pendingRequests.get(requestId) || '',
-          program: typeof message.data.program === 'string' ? message.data.program : '',
-          hint: typeof message.data.hint === 'string' ? message.data.hint : detail,
-          requestId
-        };
-        pendingRequests.delete(requestId);
-        syncPendingRequestCount();
-        writePrompt();
-      } else if (requestId && pendingRequests.has(requestId)) {
-        pendingRequests.delete(requestId);
-        syncPendingRequestCount();
-        writeBlock(detail, '31');
-        writePrompt();
-      } else {
-        setTerminalError(detail);
-      }
+      setTerminalError(detail);
       return;
-    }
-
-    if (message.type === 'interrupt') {
-      if (message.data?.status === 'idle') {
-        writeBlock('No command is running.', '33');
-      }
     }
   }
 
@@ -551,78 +554,33 @@
     lastCompletion = null;
   }
 
+  function sendTerminalResize() {
+    if (
+      !terminal ||
+      !terminalSocket ||
+      terminalSocket.readyState !== WebSocket.OPEN ||
+      !Number.isInteger(terminal.cols) ||
+      !Number.isInteger(terminal.rows)
+    ) return;
+    if (terminal.cols === lastPtyCols && terminal.rows === lastPtyRows) return;
+    try {
+      terminalSocket.send(JSON.stringify({
+        type: 'resize',
+        data: { cols: terminal.cols, rows: terminal.rows }
+      }));
+      lastPtyCols = terminal.cols;
+      lastPtyRows = terminal.rows;
+    } catch (error) {
+      setTerminalError(`Could not resize terminal: ${error.message}`);
+    }
+  }
+
   function handleInput(data) {
-    if (data.includes('\x03')) {
-      handleInterrupt();
-      return;
-    }
-    if (pendingRequests.size) return;
-    if (data.startsWith('\x1b')) {
-      const keyActions = {
-        '\x1b[D': () => moveCursor(-1),
-        '\x1b[C': () => moveCursor(1),
-        '\x1b[A': () => browseHistory(-1),
-        '\x1b[B': () => browseHistory(1),
-        '\x1b[H': () => moveCursor(-cursor),
-        '\x1bOH': () => moveCursor(-cursor),
-        '\x1b[F': () => moveCursor(lineCharacters().length - cursor),
-        '\x1bOF': () => moveCursor(lineCharacters().length - cursor),
-        '\x1b[3~': () => {
-          const characters = lineCharacters();
-          characters.splice(cursor, 1);
-          setLine(characters.join(''), cursor);
-        }
-      };
-      keyActions[data]?.();
-      return;
-    }
-
-    if (data.includes('\r') || data.includes('\n')) {
-      const pasted = data.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-      const lineCount = pasted.split('\n').length;
-      if (lineCount > 1) {
-        const characters = lineCharacters();
-        const combined = characters.slice(0, cursor).join('') +
-          pasted +
-          characters.slice(cursor).join('');
-        lineBuffer = combined;
-        cursor = lineCharacters(combined).length;
-        submitCommand(combined);
-        return;
-      }
-    }
-
-    for (const character of data) {
-      if (character === '\r' || character === '\n') {
-        submitCommand();
-      } else if (character === '\x7f' || character === '\b') {
-        if (cursor > 0) {
-          const characters = lineCharacters();
-          characters.splice(cursor - 1, 1);
-          setLine(characters.join(''), cursor - 1);
-        }
-      } else if (character === '\t') {
-        void completeLine();
-      } else if (character === '\x01') {
-        moveCursor(-cursor);
-      } else if (character === '\x05') {
-        moveCursor(lineCharacters().length - cursor);
-      } else if (character === '\x15') {
-        const remaining = lineCharacters().slice(cursor).join('');
-        setLine(remaining, 0);
-      } else if (character === '\x17') {
-        const characters = lineCharacters();
-        let start = cursor;
-        while (start > 0 && /\s/u.test(characters[start - 1])) start -= 1;
-        while (start > 0 && !/\s/u.test(characters[start - 1])) start -= 1;
-        characters.splice(start, cursor - start);
-        setLine(characters.join(''), start);
-      } else if (character === '\x0c') {
-        terminal.clear();
-        redrawLine();
-      } else if (character >= ' ' && character !== '\x7f') {
-        insertCharacter(character);
-      }
+    if (!terminalSocket || terminalSocket.readyState !== WebSocket.OPEN) return;
+    try {
+      terminalSocket.send(JSON.stringify({ type: 'input', data: { data } }));
+    } catch (error) {
+      setTerminalError(`Could not send terminal input: ${error.message}`);
     }
   }
 
@@ -983,7 +941,10 @@
     if (selectedSessionId !== tab.sessionId) selectSession(tab.sessionId);
     else {
       terminal?.focus();
-      requestAnimationFrame(() => fitAddon?.fit());
+      requestAnimationFrame(() => {
+        fitAddon?.fit();
+        sendTerminalResize();
+      });
     }
   }
 
@@ -1100,7 +1061,7 @@
       convertEol: true,
       fontFamily: 'JetBrains Mono, Consolas, monospace',
       fontSize: 13,
-      scrollback: 3000,
+      scrollback: 50000,
       theme: {
         background: '#12161b',
         foreground: '#d8dee9',
@@ -1157,7 +1118,10 @@
     });
 
     const fitTerminal = () => {
-      if (terminalHost.clientWidth > 0 && terminalHost.clientHeight > 0) fitAddon.fit();
+      if (terminalHost.clientWidth > 0 && terminalHost.clientHeight > 0) {
+        fitAddon.fit();
+        sendTerminalResize();
+      }
     };
     resizeObserver = new ResizeObserver(fitTerminal);
     resizeObserver.observe(terminalHost);
@@ -1348,7 +1312,7 @@
       </div>
       <div class="terminal-controls">
         <span class="terminal-state" data-state={terminalState}>
-          {pendingRequestCount ? 'Command running — Ctrl+C to interrupt' : stateLabel(terminalState)}
+          {stateLabel(terminalState)}
         </span>
         <button
           type="button"
@@ -1370,6 +1334,7 @@
     flex-direction: column;
     gap: var(--synex-space-4);
     flex: 1 1 auto;
+    width: 100%;
     min-height: 0;
     color: var(--synex-text-primary);
   }
@@ -1701,6 +1666,7 @@
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
+    width: 100%;
     min-height: 0;
     overflow: hidden;
     border: 1px solid var(--synex-border-subtle);
@@ -1709,9 +1675,14 @@
   }
 
   .terminal-host {
+    position: relative;
+    width: 100%;
     flex: 1 1 auto;
+    min-width: 0;
     min-height: 0;
-    padding: var(--synex-space-4);
+    box-sizing: border-box;
+    overflow: hidden;
+    padding: 0 var(--synex-space-4);
   }
 
   .terminal-host--hidden {
