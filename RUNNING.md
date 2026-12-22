@@ -232,7 +232,11 @@ To deploy an existing Compose project from a directory on the server, call `POST
 
 ### Interactive SSH terminal API
 
-The Terminal screen in this build still uses command mode. To try the interactive shell from a WebSocket client, start Synex with the bundled or a current Core worker, open an SSH session, and connect to `/api/ssh/sessions/{id}/pty?cols=80&rows=24`. With a worker that predates PTY, the endpoint responds with `ssh_pty_unsupported`. Windows Credential Manager, macOS Keychain and Linux Secret Service supply the default SSH vault master key.
+Open an SSH session and select it in **Terminal**. The tab runs the remote shell. In Bash, ↑ and ↓ browse command history, while ← and → move the cursor. To check a password prompt, run `sudo -v` on a test account with sudo access. The server applies its sudo policy and handles password entry. Use Ctrl+C to interrupt the running program.
+
+In v0.8.6, switching terminal tabs starts a new shell when you return to the previous tab. Closing the last tab can leave its PTY attached. To close that PTY, type `exit` before closing the tab.
+
+For direct access from a WebSocket client, start Synex with the bundled or a current Core worker, open an SSH session and connect to `/api/ssh/sessions/{id}/pty?cols=80&rows=24`. With a worker that predates PTY, the endpoint responds with `ssh_pty_unsupported`. Windows Credential Manager, macOS Keychain and Linux Secret Service supply the default SSH vault master key.
 
 After the `started` event, send `{"type":"input","data":{"data":"ls\r"}}` or `{"type":"resize","data":{"cols":100,"rows":30}}`. Write `output.data.data` directly to the terminal. Send Ctrl+C as `"\u0003"` in an input message. `{"type":"close"}` closes the terminal, and the final `closed` event contains the reason. Closing the WebSocket releases the terminal and leaves the original SSH session open. There is one interactive terminal attachment per SSH session. The existing command WebSocket at `/api/ssh/sessions/{id}/ws` still supports history and replay.
 
