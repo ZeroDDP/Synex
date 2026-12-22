@@ -14,7 +14,7 @@ runs the shared steps in [`build.py`](build.py).
 
 The version comes from [`VERSION`](../VERSION). Next to the archives: `SHA256SUMS.txt`.
 
-The release workflow builds every worker from the tagged `core/` source. Linux uses Ubuntu 22.04 for its glibc baseline. The bundled Linux x64 worker uses the same CI runner baseline and requires glibc 2.34 or later. Workers for all four targets support Git, Docker Deploy and SSH PTY over IPC. The Terminal screen uses command mode.
+The release workflow builds every worker from the tagged `core/` source. Linux uses Ubuntu 22.04 for its glibc baseline. The bundled Linux x64 worker uses the same CI runner baseline and requires glibc 2.34 or later. Workers for all four targets support Git, Docker Deploy and SSH PTY over IPC. Since 0.8.6 the Terminal screen uses the interactive PTY. When accepting a packaged build, connect to a test host and check arrow keys, a `sudo` password prompt and Ctrl+C. [Terminal instructions](../RUNNING.md#interactive-ssh-terminal-api)
 
 When checking an archive after a Core update, verify Git status, fetch and a fast-forward pull against a test SSH server. Run the PTY WebSocket check using the worker from the archive. For Docker Deploy, open the wizard against a test host with Compose v2, deploy an image and check the result and container logs. The packaging smoke test verifies startup and UI loading. Backend integration tests cover operations on an SSH server.
 

@@ -43,7 +43,7 @@ workspace, and every part of it is a plugin you can switch on or off while the a
 
 | Module | What it does | Backend | UI |
 |---|---|:---:|:---:|
-| **SSH** | Several sessions at once with a terminal each, encrypted key vault, saved connections. Server keys are verified on first use (TOFU); keys already in `~/.ssh/known_hosts` are trusted automatically | ✅ | ✅ |
+| **SSH** | Interactive remote shell with arrow keys and password prompts for commands such as `sudo`. Saved connections, encrypted key vault and server key verification | ✅ | ✅ |
 | **Monitoring** | CPU, RAM, disks, network and GPU of every connected server, streamed to the UI twice a second, with avg / min / max over a window | ✅ | ✅ |
 | **Alerts** | CPU, memory, disk, GPU temperature and "server does not respond" thresholds for every connected server, with history and acknowledgement | ✅ | 🚧 |
 | **Logs** | systemd journal with filters by unit, level, time and text, log files from `/var/log`, both live | ✅ | 🚧 |
@@ -234,7 +234,10 @@ into `main` with green checks. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 - [x] Git: status, history, fetch, fast-forward pull and deploy through Rust
 - [x] Plugin manager: switch modules at runtime
 - [x] UI: Terminal, Files and Docker screens
-- [ ] UI: connect Terminal to the interactive PTY API, add a Git screen and external plugin installation
+- [x] UI: connect Terminal to the interactive PTY API
+- [ ] UI: preserve interactive shells when switching tabs and close the PTY when its tab closes
+- [ ] UI: wait for PTY startup before sending input or a resize
+- [ ] UI: add a Git screen and external plugin installation
 - [x] CI: GitHub to CodeLab branch and tag mirroring
 - [x] Desktop builds for Windows, Linux and macOS (v0.1.0)
 - [ ] Release Candidate v1.0.0-rc1

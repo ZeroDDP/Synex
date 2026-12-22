@@ -923,7 +923,7 @@ The tests do not cover this scenario automatically.
 
 The backend passes the confirmed `host_key_fingerprint` to the worker and routes Docker operations through `docker_*` IPC. In Synex 0.8.4 the Docker wizard calls the backend deploy endpoint. The backend uploads a temporary Compose manifest over SFTP, calls `docker_deploy` and removes the manifest. The Git REST plugin uses `git_status`, `git_log`, `git_fetch`, `git_pull` and `git_deploy`. The other actions in section 5.7 are available to IPC clients.
 
-Backend exposes a PTY WebSocket described in [RUNNING.md](../RUNNING.md#interactive-ssh-terminal-api). The desktop Terminal screen uses command mode. The PTY WebSocket uses a dedicated IPC connection for its companion SSH session. If cancellation is acknowledged without a final `closed` event, backend times out and releases the companion. Core follow-ups include output streaming for regular SSH commands, a separate `synex_plugin_host`, reusable SFTP channels, link-target metadata and preserving UTF-8 across Docker chunks.
+Since Synex 0.8.6 the desktop Terminal screen uses the [PTY WebSocket](../RUNNING.md#interactive-ssh-terminal-api). The backend opens a companion SSH session over a dedicated IPC connection. The remote shell handles arrow sequences and interactive programs such as `sudo`. If cancellation is acknowledged without a final `closed` event, the backend times out and releases the companion. Core follow-ups include output streaming for regular SSH commands, a separate `synex_plugin_host`, reusable SFTP channels, link-target metadata and preserving UTF-8 across Docker chunks.
 
 ## 10. Docker
 

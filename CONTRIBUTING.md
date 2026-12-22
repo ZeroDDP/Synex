@@ -34,7 +34,7 @@ git push -u origin backend/search         # then open a PR on GitHub
 - A short message in the imperative mood: "Add IPC client", "Fix worker startup".
 - One commit, one logical change. The commit history is part of the grade.
 
-Changes under `core/` or `backend/app/` also trigger the packaging matrix. On Linux, backend CI checks PTY with the freshly built worker and OpenSSH. For acceptance, verify resize, Ctrl+C, a full-screen application and cleanup after disconnect. For UI changes, include a screenshot or a short capture of the tested flow.
+Changes under `core/` or `backend/app/` also trigger the packaging matrix. On Linux, backend CI checks PTY with the bundled worker and a worker built from source over real OpenSSH. For Terminal acceptance, check resize, Ctrl+C, a full-screen program, all four arrows in Bash and a password prompt on a test account authorized to run `sudo`. Switch tabs and check whether shell state survives, then close the last tab and check whether the PTY can be reopened. For UI changes, include a screenshot or a short capture of the tested flow.
 
 Git changes in the backend should preserve the REST response shapes and pass the Git error code from the worker. Use `uv run pytest tests/test_git.py` from `backend/` to check the HTTP/IPC contract. With a compatible worker and local OpenSSH, run `uv run pytest -m integration -k "git_full_cycle or pty_resize"`. The Git scenario uses a temporary repository and checks fetch, deployment and timeout handling.
 
