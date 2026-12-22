@@ -9,6 +9,12 @@ for Windows, Linux and macOS.
 
 ## Unreleased
 
+## [0.8.6] - 2026-12-22
+
+- The Terminal screen opens an interactive SSH shell through PTY. It sends raw input and window size updates. In Bash, the arrow keys navigate history and edit the command line. The terminal supports interactive password prompts, including `sudo` when allowed by the server. [PR #98](https://github.com/ZeroDDP/Synex/pull/98)
+- Updated the terminal documentation and acceptance checks. In this release, switching tabs can reset the shell. Closing the last tab can leave the PTY attached until the shell exits or the SSH session closes.
+- Removed GitLab CI jobs from CodeLab. GitHub Actions runs tests and builds, and still mirrors branches and tags. [PR #97](https://github.com/ZeroDDP/Synex/pull/97)
+
 ## [0.8.4] - 2026-12-20
 
 - The Docker screen can deploy a registry image or build a container from a Git repository. The wizard configures ports, environment variables, bind mounts and the restart policy, and shows the result of each step. [PR #95](https://github.com/ZeroDDP/Synex/pull/95)
